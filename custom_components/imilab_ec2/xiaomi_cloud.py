@@ -69,6 +69,14 @@ class XiaomiCloudError(Exception):
     """Login or an API call failed."""
 
 
+class XiaomiCloudUnreachable(XiaomiCloudError):
+    """Xiaomi did not answer properly -- timeout, dropped connection, HTML page.
+
+    Says nothing about the credentials. The token check must not treat it as an
+    expired token, or a cloud hiccup turns into a re-authentication prompt.
+    """
+
+
 class CaptchaRequired(XiaomiCloudError):
     """Xiaomi wants a captcha solved before it will accept the password.
 
@@ -600,8 +608,8 @@ class XiaomiCloud:
                         pass
         except (aiohttp.ClientError, TimeoutError) as err:
             # Some aiohttp errors stringify to nothing; name the class then.
-            raise XiaomiCloudError(
-                f"could not complete sign-in: {err or type(err).__name__}"
+            raise XiaomiCloudUnreachable(
+                f"could not complete sign-in: {str(err) or type(err).__name__}"
             ) from err
 
         if not self._service_token:
@@ -639,10 +647,12 @@ class XiaomiCloud:
                 text = await response.text()
                 jar = response.cookies
         except (aiohttp.ClientError, TimeoutError) as err:
-            raise XiaomiCloudError(f"{url}: {err}") from err
+            raise XiaomiCloudUnreachable(
+                f"{url}: {str(err) or type(err).__name__}"
+            ) from err
 
         if not text.startswith(JSON_GUARD):
-            raise XiaomiCloudError(f"unexpected response: {text[:200]}")
+            raise XiaomiCloudUnreachable(f"unexpected response: {text[:200]}")
         try:
             parsed = json.loads(text[len(JSON_GUARD) :])
         except ValueError as err:

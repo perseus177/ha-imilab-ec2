@@ -37,7 +37,12 @@ from .const import (
     CONF_USERNAME,
     TOKEN_RETRY_COOLDOWN,
 )
-from .xiaomi_cloud import VerificationRequired, XiaomiCloud, XiaomiCloudError
+from .xiaomi_cloud import (
+    VerificationRequired,
+    XiaomiCloud,
+    XiaomiCloudError,
+    XiaomiCloudUnreachable,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -69,8 +74,20 @@ class TokenRenewer:
             # stop hammering the login endpoint.
             return False
 
-        if await self._async_token_valid():
-            return True
+        try:
+            if await self._async_token_valid():
+                return True
+        except XiaomiCloudUnreachable as err:
+            # Not a verdict on the token. Asking the user to sign in again
+            # because Xiaomi timed out is exactly what this class avoids
+            # (2026-11-08: a cloud outage raised a reauth prompt for a token
+            # that was still good). Try again at the next periodic check.
+            _LOGGER.warning(
+                "Could not check the Xiaomi token, the cloud did not answer "
+                "(%s); will try again at the next check",
+                err,
+            )
+            return False
 
         _LOGGER.info("Xiaomi token no longer valid, renewing")
         return await self.async_renew()
@@ -135,6 +152,8 @@ class TokenRenewer:
         cloud = XiaomiCloud(async_get_clientsession(self._hass))
         try:
             await cloud.async_login_with_token(user_id, pass_token)
+        except XiaomiCloudUnreachable:
+            raise
         except XiaomiCloudError as err:
             _LOGGER.debug("Token check failed: %s", err)
             return False
