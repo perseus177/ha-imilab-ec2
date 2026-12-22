@@ -50,7 +50,13 @@ SENSORS: tuple[Ec2SensorDescription, ...] = (
         native_unit_of_measurement=PERCENTAGE,
         state_class=SensorStateClass.MEASUREMENT,
         value=lambda _c, camera: camera.battery if camera else None,
-        attributes=lambda _c, camera: {"charging": camera.charging} if camera else {},
+        # Raw fields from the gateway; which one means "charging" is not
+        # established yet, so neither is interpreted.
+        attributes=lambda _c, camera: (
+            {"battery_status": camera.battery_status, "power": camera.power}
+            if camera
+            else {}
+        ),
     ),
     Ec2SensorDescription(
         key="wifi",
@@ -67,7 +73,7 @@ SENSORS: tuple[Ec2SensorDescription, ...] = (
         device_class=SensorDeviceClass.TIMESTAMP,
         value=lambda coordinator, _camera: coordinator.last_motion,
         attributes=lambda coordinator, _camera: {
-            "event_type": (coordinator.last_event or {}).get("eventType")
+            "event_type": (coordinator.last_event or {}).get("key")
         },
     ),
 )

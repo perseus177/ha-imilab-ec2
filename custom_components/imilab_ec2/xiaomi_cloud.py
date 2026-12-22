@@ -720,38 +720,31 @@ class XiaomiCloud:
         return json.loads(decoded)
 
     async def async_last_event(
-        self, country: str, did: str, model: str, since_ms: int
+        self, country: str, did: str, since: int
     ) -> tuple[dict[str, Any] | None, Any]:
-        """The newest alarm event the cloud recorded for a camera device.
+        """The newest motion event the gateway reported to the cloud.
 
-        Ported from hass-xiaomi-miot, which reads Xiaomi camera events from the
-        same endpoint. Returns (event or None, raw reply) -- the raw reply is
-        for the log, since this path is not yet confirmed for this gateway.
+        The gateway files each one in its device data under type `event`, key
+        `motion`, with `time` in seconds. The camera event list that newer
+        Xiaomi cameras use (`common/app/get/eventlist`) stays empty for this
+        gateway. Returns (event or None, raw reply for the diagnostics).
         """
-        host = "business.smartcamera.api.io.mi.com"
-        if country and country != "cn":
-            host = f"{country}.{host}"
         payload = {
             "did": did,
-            "model": model,
-            "doorBell": False,
-            "eventType": "Default",
-            "needMerge": True,
-            "sortType": "DESC",
-            "region": (country or "cn").upper(),
-            "language": "en_GB",
-            "beginTime": since_ms,
-            "endTime": int(time.time() * 1000) + 999,
-            "limit": 2,
+            "type": "event",
+            "key": "motion",
+            "time_start": since,
+            "time_end": int(time.time()) + 60,
+            "limit": 1,
         }
         reply = await self._async_api(
-            f"https://{host}/common/app/get/eventlist",
-            {"data": json.dumps(payload, separators=(",", ":"))},
-            method="GET",
+            api_host(country) + "/user/get_user_device_data",
+            {"data": json.dumps(payload)},
         )
-        units = ((reply or {}).get("data") or {}).get("thirdPartPlayUnits") or []
-        first = units[0] if units and isinstance(units[0], dict) else None
-        return first, reply
+        if not isinstance(reply, dict) or reply.get("code") not in (0, None):
+            raise XiaomiCloudError(f"motion events: {str(reply)[:200]}")
+        events = [item for item in reply.get("result") or [] if isinstance(item, dict)]
+        return (events[0] if events else None), reply
 
     async def async_device_rpc(
         self, country: str, did: str, method: str, params: list[Any] | None = None

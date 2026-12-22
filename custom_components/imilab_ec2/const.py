@@ -64,7 +64,7 @@ LOCAL_RETRY_INTERVAL: Final = 1800
 # the sensors go unavailable -- a Xiaomi login blip should not flap them.
 STALE_GRACE: Final = 900
 # How far back to look for the last motion event.
-EVENT_LOOKBACK_DAYS: Final = 7
+EVENT_LOOKBACK_DAYS: Final = 90
 
 # How often to confirm the account token still works. Cheap, and it catches a
 # rotation before anyone notices the cameras are dark.

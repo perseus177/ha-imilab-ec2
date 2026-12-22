@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import random
 import socket
 import struct
 import time
@@ -48,7 +49,7 @@ class CameraInfo:
     name: str
     battery: int | None
     battery_status: int | None
-    charging: bool
+    power: int | None
     wifi: int | None
     pir: int | None
     night: bool
@@ -67,9 +68,12 @@ class CameraInfo:
             mac=str(raw.get("mac", "")).upper(),
             name=str(raw.get("name", "")) or "EC2 camera",
             battery=_as_int(raw.get("battery")),
+            # NOTE: neither `battery_status` nor `power` is established as the
+            # charging flag. `power` stayed 0 on both cameras while one of them
+            # was on a charger, so it is not that. Both are exposed raw until
+            # a controlled test settles what they mean.
             battery_status=_as_int(raw.get("battery_status")),
-            # `power` is the mains/charging flag on this firmware.
-            charging=bool(raw.get("power")),
+            power=_as_int(raw.get("power")),
             wifi=_as_int(raw.get("wifi")),
             # NOTE: the meaning of `pir` is not established. Observed 0 on one
             # camera and 2 on another. Exposed raw rather than guessed at.
@@ -98,7 +102,9 @@ class MiioGateway:
         self._token = bytes.fromhex(token)
         self._key = hashlib.md5(self._token).digest()
         self._iv = hashlib.md5(self._key + self._token).digest()
-        self._msg_id = 100
+        # Random start: the gateway ignores a request whose id it has seen
+        # before, so a restart must not begin again at the same number.
+        self._msg_id = random.randint(1, 900_000)
 
     # -- crypto ---------------------------------------------------------------
 
@@ -115,7 +121,8 @@ class MiioGateway:
         out = dec.update(data) + dec.finalize()
         if out and 1 <= out[-1] <= 16:
             out = out[: -out[-1]]
-        return out
+        # The gateway ends its JSON with a NUL byte, which json.loads rejects.
+        return out.rstrip(b"\x00")
 
     def _packet(self, did: int, stamp: int, payload: bytes) -> bytes:
         enc = self._encrypt(payload) if payload else b""
@@ -149,10 +156,12 @@ class MiioGateway:
         as if it were the answer yields an empty payload, so they are skipped
         rather than parsed.
         """
-        self._msg_id += 1
         last_error = f"{method}: no response"
 
         for attempt in range(ATTEMPTS):
+            # A new id for every attempt, retries included: the gateway takes a
+            # repeated id for a duplicate and never answers it.
+            self._msg_id = self._msg_id % 1_000_000 + 1
             try:
                 data = self._exchange(method, params)
             except MiioError as err:
@@ -265,8 +274,8 @@ class MiioGateway:
         except MiioError as err:
             return (
                 f"gateway {did} at {self._host} answers the handshake but not "
-                f"encrypted calls, not even miIO.info ({err}): the miio token "
-                "is not the one this gateway uses"
+                f"encrypted calls, not even miIO.info ({err}): most likely the "
+                "miio token is not the one this gateway uses"
             )
         return (
             f"gateway {did} at {self._host} accepts the token (firmware "

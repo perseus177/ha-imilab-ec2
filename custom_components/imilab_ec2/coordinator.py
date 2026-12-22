@@ -12,8 +12,8 @@ The camera list and its state (battery, wifi, motion) come from the gateway's
   * **Static** -- neither works. The camera list comes from the config entry;
     streaming still works, only the sensors are missing.
 
-The last motion event comes from the cloud's camera event list, which is the
-only place that records when it happened.
+The last motion event comes from the gateway's event history in the cloud,
+which is the only place that records when it happened.
 """
 
 from __future__ import annotations
@@ -34,7 +34,6 @@ from .const import (
     DOMAIN,
     EVENT_LOOKBACK_DAYS,
     FAST_INTERVAL,
-    GATEWAY_MODEL,
     LOCAL_RETRY_INTERVAL,
     STALE_GRACE,
 )
@@ -66,7 +65,7 @@ def static_camera(mac: str, name: str) -> CameraInfo:
         name=name,
         battery=None,
         battery_status=None,
-        charging=False,
+        power=None,
         wifi=None,
         pir=None,
         night=False,
@@ -159,11 +158,9 @@ class CloudSource:
         return cameras
 
     async def async_last_event(self) -> tuple[dict[str, Any] | None, Any]:
-        since = int((time.time() - EVENT_LOOKBACK_DAYS * 86400) * 1000)
+        since = int(time.time()) - EVENT_LOOKBACK_DAYS * 86400
         return await self._async_call(
-            lambda cloud: cloud.async_last_event(
-                self.country, self.did, GATEWAY_MODEL, since
-            )
+            lambda cloud: cloud.async_last_event(self.country, self.did, since)
         )
 
 
@@ -198,6 +195,7 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
         self._gateway_did = gateway_did
         self.gateway_name = gateway_name
         self._local_retry_at = 0.0
+        self._event_check_at = 0.0
         # When the gateway's state was last read for real (local or cloud).
         self._last_live_at: float | None = None
         self._warned_local = False
@@ -323,39 +321,30 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
 
     async def _async_last_motion(self) -> None:
         assert self._cloud is not None
+        # The LAN is polled every few seconds; the event list is a cloud call
+        # and keeps the cloud's own, slower pace.
+        if time.monotonic() < self._event_check_at:
+            return
+        self._event_check_at = time.monotonic() + CLOUD_INTERVAL - 1
         try:
             event, reply = await self._cloud.async_last_event()
         except XiaomiCloudError as err:
             self.event_reply = str(err)
             if not self._warned_event:
-                _LOGGER.warning("Could not read the camera event list: %s", err)
-                self._warned_event = True
-            return
-        self.event_reply = reply
-        if event is None:
-            if not self._warned_event:
-                # Not necessarily wrong -- there may simply have been no event
-                # -- but this path is new, so show what the cloud said.
-                _LOGGER.warning(
-                    "The cloud reports no camera events in the last %d days "
-                    "(reply: %s)",
-                    EVENT_LOOKBACK_DAYS,
-                    str(reply)[:500],
-                )
+                _LOGGER.warning("Could not read the motion events: %s", err)
                 self._warned_event = True
             return
         self._warned_event = False
-        created = event.get("createTime")
-        try:
-            moment = datetime.fromtimestamp(int(created) / 1000, tz=UTC)
-        except (TypeError, ValueError):
-            _LOGGER.warning("Camera event without a usable time: %s", event)
+        if event is None:
+            self.event_reply = str(reply)[:500]
             return
-        if self.last_motion is None:
-            _LOGGER.info(
-                "Last camera event: %s (%s)", moment.isoformat(), event.get("eventType")
-            )
+        # The full reply names the account and the recorded clip; keep only
+        # what is safe to paste into a bug report.
+        self.event_reply = {key: event.get(key) for key in ("key", "time")}
+        try:
+            moment = datetime.fromtimestamp(int(event.get("time")), tz=UTC)
+        except (TypeError, ValueError, OSError, OverflowError):
+            _LOGGER.debug("Motion event without a usable time: %s", self.event_reply)
+            return
         self.last_motion = moment
-        self.last_event = {
-            key: event.get(key) for key in ("eventType", "createTime", "fileId")
-        }
+        self.last_event = self.event_reply
