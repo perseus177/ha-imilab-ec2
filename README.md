@@ -104,6 +104,11 @@ ports serves nothing. Home Assistant's own bundled go2rtc (`127.0.0.1:11984`,
 `:18554`) does not collide either. All three ports can be changed under
 **Configure** on the integration entry.
 
+An address in front of the port limits who can connect: `127.0.0.1:1985` keeps
+the go2rtc API and web UI off your network, and `127.0.0.1:8556` does the same
+for RTSP, which then no longer reaches external players. Use `127.0.0.1` or no
+address at all; the integration itself connects through `127.0.0.1`.
+
 ## Internet outages
 
 Every connection starts with a cloud call: the cloud signs the client key and
@@ -136,6 +141,16 @@ the same at INFO level (`P2P key rotated ... was in use for between ...`).
   battery in days. This integration only ever returns a frame it already had.
 * **Audio is PCM A-law**, which does not fit in MP4. Record to MKV, or
   transcode.
+* **The battery level can be hours old.** The camera reports it on its own
+  roughly every four hours. The integration asks the gateway for it every 30
+  minutes; a camera that is off or flat keeps showing its last value.
+
+## When the battery drains quickly
+
+Download the diagnostics (integration entry → ⋮ → **Download diagnostics**).
+The `go2rtc` section lists when each stream started and stopped, so you can see
+how long the camera was kept awake. It covers the time since Home Assistant
+last started, up to 200 lines.
 
 ## Credits
 

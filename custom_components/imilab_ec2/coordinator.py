@@ -30,12 +30,12 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import (
-    CLOUD_INTERVAL,
     DOMAIN,
+    EVENT_INTERVAL,
     EVENT_LOOKBACK_DAYS,
-    FAST_INTERVAL,
-    LOCAL_RETRY_INTERVAL,
     STALE_GRACE,
+    STATE_INTERVAL,
+    STATE_RETRY_INTERVAL,
 )
 from .go2rtc_manager import Go2rtcManager
 from .miio import CameraInfo, MiioError, MiioGateway
@@ -163,6 +163,11 @@ class CloudSource:
             lambda cloud: cloud.async_last_event(self.country, self.did, since)
         )
 
+    async def async_p2p_probe(self) -> dict[str, Any]:
+        return await self._async_call(
+            lambda cloud: cloud.async_p2p_probe(self.country, self.did)
+        )
+
 
 class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
     """Keeps the camera list, and whatever state can be had, up to date."""
@@ -183,10 +188,10 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
             _LOGGER,
             config_entry=config_entry,
             name=f"{DOMAIN} {host}",
-            update_interval=timedelta(seconds=FAST_INTERVAL)
-            if gateway
-            else timedelta(seconds=CLOUD_INTERVAL)
-            if cloud
+            # The pace of the motion time; the gateway is asked far less often,
+            # see _async_update_data.
+            update_interval=timedelta(seconds=EVENT_INTERVAL)
+            if gateway or cloud
             else None,
         )
         self._gateway = gateway
@@ -194,8 +199,8 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
         self._fallback = {camera.slug: camera for camera in fallback}
         self._gateway_did = gateway_did
         self.gateway_name = gateway_name
-        self._local_retry_at = 0.0
-        self._event_check_at = 0.0
+        # Not before this moment is the gateway asked for its state again.
+        self._state_check_at = 0.0
         # When the gateway's state was last read for real (local or cloud).
         self._last_live_at: float | None = None
         self._warned_local = False
@@ -221,6 +226,17 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
         return self.names.get(slug, slug)
 
     async def _async_update_data(self) -> dict[str, CameraInfo]:
+        # `data` is None until the first read.
+        if self.data is None or time.monotonic() >= self._state_check_at:
+            cameras = await self._async_read_state()
+        else:
+            cameras = self.data
+        if self._cloud is not None:
+            await self._async_last_motion()
+        return cameras
+
+    async def _async_read_state(self) -> dict[str, CameraInfo]:
+        """Ask the gateway for its cameras, on the LAN or through the cloud."""
         cameras = await self._async_local()
         if cameras is None:
             cameras = await self._async_cloud_list()
@@ -229,12 +245,14 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
             and self._last_live_at is not None
             and (time.monotonic() - self._last_live_at < STALE_GRACE)
         ):
-            # A short cloud outage: the battery level does not change in a
-            # few minutes, so keep showing the last reading rather than
-            # flapping every sensor to unavailable.
+            # A short outage: the battery level does not change in a few
+            # minutes, so keep showing the last reading rather than flapping
+            # every sensor to unavailable.
+            self._state_check_at = time.monotonic() + STATE_RETRY_INTERVAL
             return self.data
         if cameras is not None:
             self._last_live_at = time.monotonic()
+            self._state_check_at = self._last_live_at + STATE_INTERVAL
         else:
             if not self._fallback:
                 raise UpdateFailed(
@@ -244,6 +262,7 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
                     "and none are configured; enter their MACs with Reconfigure"
                 )
             self.source = "static"
+            self._state_check_at = time.monotonic() + STATE_RETRY_INTERVAL
             cameras = list(self._fallback.values())
 
         # Only cameras the entry knows about get entities, but their state may
@@ -254,24 +273,15 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
                 slug: found.get(slug, camera) for slug, camera in self._fallback.items()
             }
         self.names = camera_names(list(found.values()), self.gateway_name)
-
-        if self._cloud is not None:
-            await self._async_last_motion()
-
-        if self._gateway is not None or self._cloud is not None:
-            self.update_interval = timedelta(
-                seconds=FAST_INTERVAL if self.source == "local" else CLOUD_INTERVAL
-            )
         return found
 
     async def _async_local(self) -> list[CameraInfo] | None:
-        if self._gateway is None or time.monotonic() < self._local_retry_at:
+        if self._gateway is None:
             return None
         try:
             cameras = await self.hass.async_add_executor_job(self._gateway.camera_list)
         except MiioError as err:
             self.last_error = str(err)
-            self._local_retry_at = time.monotonic() + LOCAL_RETRY_INTERVAL
             if not self._warned_local:
                 # Once per outage: a few extra packets to find out WHY, so the
                 # log says more than "no response".
@@ -280,10 +290,9 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
                 )
                 _LOGGER.warning(
                     "Gateway did not answer get_camera_list on the LAN (%s); "
-                    "using the cloud instead and trying the LAN again in %d min. "
-                    "Diagnosis: %s",
+                    "using the cloud instead and trying the LAN again at the next "
+                    "read. Diagnosis: %s",
                     err,
-                    LOCAL_RETRY_INTERVAL // 60,
                     self.diagnosis,
                 )
                 self._warned_local = True
@@ -319,13 +328,17 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
         self.source = "cloud"
         return cameras
 
+    async def async_p2p_probe(self) -> dict[str, Any] | None:
+        """For the diagnostics: does the cloud issue P2P credentials at all?"""
+        if self._cloud is None:
+            return None
+        try:
+            return await self._cloud.async_p2p_probe()
+        except (XiaomiCloudError, ValueError) as err:
+            return {"error": str(err)}
+
     async def _async_last_motion(self) -> None:
         assert self._cloud is not None
-        # The LAN is polled every few seconds; the event list is a cloud call
-        # and keeps the cloud's own, slower pace.
-        if time.monotonic() < self._event_check_at:
-            return
-        self._event_check_at = time.monotonic() + CLOUD_INTERVAL - 1
         try:
             event, reply = await self._cloud.async_last_event()
         except XiaomiCloudError as err:

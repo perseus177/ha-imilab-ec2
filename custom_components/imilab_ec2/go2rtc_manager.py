@@ -59,10 +59,14 @@ DOWNLOAD_TIMEOUT = 300
 OUTPUT_LINES = 200
 POST_MORTEM_LINES = 20
 # Anything that looks like a credential is masked before a line is kept or
-# logged: Xiaomi passTokens (V1:...), tokens/passwords in URLs, and the P2P
-# client key and cloud signature that a dial URL carries.
+# logged: the account in a stream URL, Xiaomi passTokens (V1:...),
+# tokens/passwords in URLs, and the P2P id, client key and cloud signature that
+# a dial URL carries. A bare true/false says whether one was issued, not what it
+# is, and stays readable.
 _SECRET = re.compile(
-    r"V1:[A-Za-z0-9+/=_-]+|((?:token|pass\w*|client_private|sign)=)[^&\s]+",
+    r"(xiaomi://)[^@\s]+(?=@)"
+    r"|V1:[A-Za-z0-9+/=_-]+"
+    r"|(\b(?:token|pass\w*|client_private|sign|uid)=)(?!(?:true|false)\b)[^&\s]+",
     re.IGNORECASE,
 )
 # Each `xiaomi: dial` line names the gateway (did) and the key it presented
@@ -80,7 +84,7 @@ _CLIENT_GONE = ("broken pipe", "connection reset by peer")
 
 def redact(line: str) -> str:
     """Mask credentials in one line of go2rtc output."""
-    return _SECRET.sub(lambda m: (m.group(1) or "") + "***", line)
+    return _SECRET.sub(lambda m: (m.group(1) or m.group(2) or "") + "***", line)
 
 
 # Go builds are static (CGO_ENABLED=0), so one binary per arch runs on both
@@ -294,7 +298,10 @@ class Go2rtcManager:
             "webrtc": {"listen": self.webrtc_listen},
             # `debug` logs the dial URL, which is useful. `trace` would also log
             # the devices' miio tokens -- never default to it.
-            "log": {"level": "info", "xiaomi": "debug"},
+            # `streams` logs when each stream starts and stops, which is how
+            # long the camera was kept awake -- the first thing to know when
+            # its battery drains.
+            "log": {"level": "info", "xiaomi": "debug", "streams": "debug"},
             "xiaomi": accounts,
             "streams": {spec.name: spec.url for spec in streams},
         }
@@ -440,7 +447,8 @@ class Go2rtcManager:
                 continue
             self._track_p2p(raw_line)
             line = redact(raw_line)
-            self.output.append(line)
+            # go2rtc prints only the time of day; the kept lines span days.
+            self.output.append(f"{dt_util.now():%Y-%m-%d} {line}")
             if "401" in line and "nauthorized" in line:
                 _LOGGER.warning("go2rtc: Xiaomi cloud refused the account: %s", line)
                 if self.on_auth_failure is not None:

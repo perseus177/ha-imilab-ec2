@@ -52,17 +52,21 @@ DEFAULT_WEBRTC_LISTEN: Final = ":8557"
 # --- polling -----------------------------------------------------------------
 
 # Two cadences on purpose: motion is useless if it lags, battery does not move.
-# Polling costs the camera nothing -- it answers from the mains-powered gateway.
-FAST_INTERVAL: Final = 15
-SLOW_INTERVAL: Final = 900
-# When the gateway rejects its local token, the same state is read through the
-# cloud instead -- politely, once a minute -- and the LAN is tried again only
-# every half hour, since each failed attempt costs ~20 s of timeouts.
-CLOUD_INTERVAL: Final = 60
-LOCAL_RETRY_INTERVAL: Final = 1800
+# The motion time is a record in the cloud; reading it reaches neither the
+# gateway nor the camera.
+EVENT_INTERVAL: Final = 60
+# The battery and wifi state is asked of the gateway itself, on the LAN or
+# through the cloud. The camera reports it on its own roughly every four hours,
+# so asking more often shows nothing new. 0.7.12 asked every 15 s and a user
+# then lost 50 % of battery in a day (#3). It is not established that the
+# polling did it, but there is no reason to risk it.
+STATE_INTERVAL: Final = 1800
+# How soon to ask again when neither the LAN nor the cloud answered.
+STATE_RETRY_INTERVAL: Final = 300
 # When neither source answers, the last real reading is kept this long before
-# the sensors go unavailable -- a Xiaomi login blip should not flap them.
-STALE_GRACE: Final = 900
+# the sensors go unavailable. Longer than STATE_INTERVAL, so that one failed
+# read does not flap them.
+STALE_GRACE: Final = 7200
 # How far back to look for the last motion event.
 EVENT_LOOKBACK_DAYS: Final = 90
 

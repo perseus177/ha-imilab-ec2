@@ -22,7 +22,13 @@ from .const import (
     CONF_USERNAME,
 )
 
-TO_REDACT = {CONF_PASS_TOKEN, CONF_PASSWORD, CONF_USERNAME, CONF_GATEWAY_TOKEN}
+TO_REDACT = {
+    CONF_PASS_TOKEN,
+    CONF_PASSWORD,
+    CONF_USERNAME,
+    CONF_USER_ID,
+    CONF_GATEWAY_TOKEN,
+}
 
 
 async def async_get_config_entry_diagnostics(
@@ -79,6 +85,7 @@ async def async_get_config_entry_diagnostics(
         }
         for did, state in manager.p2p.items()
     }
+    data["p2p_probe"] = await coordinator.async_p2p_probe()
     renewer = runtime.renewer
     data["account"] = {
         "needs_user": getattr(renewer, "needs_user", None),

@@ -746,6 +746,60 @@ class XiaomiCloud:
         events = [item for item in reply.get("result") or [] if isinstance(item, dict)]
         return (events[0] if events else None), reply
 
+    async def async_p2p_probe(self, country: str, did: str) -> dict[str, Any]:
+        """What the cloud answers when asked for P2P credentials, without them.
+
+        go2rtc makes the first of these calls before every connection. For some
+        owners it succeeds and issues nothing (#4). So this asks the way go2rtc
+        does, asks the endpoint newer cameras use, and, if the account's own
+        server issued nothing, asks the other servers too. Only status fields
+        and the names of the filled fields are kept, never a value. Nothing
+        here connects to the camera or opens a stream.
+        """
+        # Any 32 bytes are a valid public key, and nobody will use this one.
+        key = os.urandom(32).hex()
+        legacy = {"did": did, "toSignAppData": key}
+        probe = {
+            "devicepass": await self._async_probe(
+                country, "/device/devicepass", legacy
+            ),
+            "miss_get_vendor": await self._async_probe(
+                country,
+                "/v2/device/miss_get_vendor",
+                {"app_pubkey": key, "did": did, "support_vendors": "TUTK_CS2_MTP"},
+            ),
+        }
+        if "p2p_id" not in probe["devicepass"].get("filled", ()):
+            others = [server for server in COUNTRIES if server != country]
+            replies = await asyncio.gather(
+                *(
+                    self._async_probe(server, "/device/devicepass", legacy)
+                    for server in others
+                )
+            )
+            probe["devicepass_other_servers"] = dict(zip(others, replies, strict=True))
+        return probe
+
+    async def _async_probe(
+        self, country: str, path: str, payload: dict[str, str]
+    ) -> dict[str, Any]:
+        """One probe call, reduced to what is safe to paste into a bug report."""
+        try:
+            reply = await self._async_api(
+                api_host(country) + path, {"data": json.dumps(payload)}
+            )
+        except (XiaomiCloudError, ValueError) as err:
+            return {"error": str(err)}
+        if not isinstance(reply, dict):
+            return {"error": f"unexpected reply of type {type(reply).__name__}"}
+        summary = {key: reply.get(key) for key in ("code", "message")}
+        result = reply.get("result")
+        if isinstance(result, dict):
+            summary |= {key: result.get(key) for key in ("ret", "region")}
+            summary["filled"] = sorted(key for key, value in result.items() if value)
+            summary["empty"] = sorted(key for key, value in result.items() if not value)
+        return summary
+
     async def async_device_rpc(
         self, country: str, did: str, method: str, params: list[Any] | None = None
     ) -> Any:
