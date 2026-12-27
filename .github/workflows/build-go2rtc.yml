@@ -21,7 +21,7 @@ on:
       version:
         description: Release version (tag becomes go2rtc-<version>)
         required: true
-        default: 1.9.14-ec2.6
+        default: 1.9.14-ec2.7
       prerelease:
         # Default true on purpose. HACS lists a repository's releases as the
         # versions of the *integration* a user can install, and a binary

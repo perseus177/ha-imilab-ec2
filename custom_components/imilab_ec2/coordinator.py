@@ -43,7 +43,7 @@ from .const import (
     STATE_RETRY_INTERVAL,
 )
 from .go2rtc_manager import Go2rtcManager
-from .miio import CameraInfo, MiioError, MiioGateway, ping
+from .miio import CameraInfo, MiioError, MiioGateway, ping, unreachable
 from .stream_health import (
     Reason,
     StreamEvent,
@@ -410,12 +410,11 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
         message = describe(
             self.name_for(slug),
             reason,
+            event,
             gateway=gateway,
             camera=self._camera_text(slug),
-            error=event.error,
-            after=event.after,
         )
-        if health.failed(reason, event.error, gateway, noted_at):
+        if health.failed(event, reason, gateway, noted_at):
             _LOGGER.warning(message)
         else:
             _LOGGER.debug("%s (attempt %d)", message, health.failures)
@@ -454,6 +453,8 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
             "advice": advice,
             "gateway": health.gateway or None,
             "error": health.error or None,
+            "wake_up_call": health.wakeup or None,
+            "gateway_messages": health.messages or None,
             "failed_attempts": health.failures,
             "last_failure": _local(health.failed_at),
             "last_video": _local(health.opened_at),
@@ -469,10 +470,15 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
             self.last_error = str(err)
             if not self._warned_local:
                 # Once per outage: a few extra packets to find out WHY, so the
-                # log says more than "no response".
-                self.diagnosis = await self.hass.async_add_executor_job(
-                    self._gateway.diagnose, self._gateway_did
-                )
+                # log says more than "no response". An address where nothing
+                # answers needs no more of them; they only delay the start.
+                await self._async_gateway_answers()
+                if self._ping_did is None:
+                    self.diagnosis = unreachable(self._host)
+                else:
+                    self.diagnosis = await self.hass.async_add_executor_job(
+                        self._gateway.diagnose, self._gateway_did
+                    )
                 _LOGGER.warning(
                     "%s gateway did not answer get_camera_list on the LAN (%s); "
                     "using the cloud instead and trying the LAN again at the next "

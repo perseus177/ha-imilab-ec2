@@ -53,7 +53,7 @@ _LOGGER = logging.getLogger(__name__)
 
 # Our own release, not AlexxIT's. Pinned on purpose.
 RELEASE_REPO = "perseus177/ha-imilab-ec2"
-BINARY_VERSION = "1.9.14-ec2.6"
+BINARY_VERSION = "1.9.14-ec2.7"
 DOWNLOAD_TIMEOUT = 300
 # go2rtc output kept in memory for the diagnostics download and for the
 # post-mortem logged when the process dies.
@@ -73,8 +73,11 @@ _SECRET = re.compile(
 # A failed cloud request is reported with its whole URL, and a login URL carries
 # tickets and signatures under names of its own.
 _URL_QUERY = re.compile(r"(https?://[^\s\"?]+)\?[^\s\"]+")
-# Longest error text passed on; a refused login quotes a whole reply.
-ERROR_LENGTH = 300
+# Longest text passed on in an event; a refused login quotes a whole reply.
+EVENT_TEXT_LENGTH = 600
+# The network cards of the host, with their addresses, listed at every start.
+# Nobody needs them, and the output ends up in public bug reports.
+_NOISE = "[webrtc] interface "
 # Each `xiaomi: dial` line names the gateway (did) and the key it presented
 # (device_public); a line about reused credentials precedes a dial that went
 # without the cloud.
@@ -464,15 +467,18 @@ class Go2rtcManager:
             return
         async for raw in process.stdout:
             raw_line = raw.decode("utf-8", "replace").rstrip()
-            if not raw_line:
+            if not raw_line or _NOISE in raw_line:
                 continue
             self._track_p2p(raw_line)
             event = parse(raw_line)
             if event is not None:
-                error = redact(event.error)[:ERROR_LENGTH]
-                async_dispatcher_send(
-                    self._hass, SIGNAL_STREAM, replace(event, error=error)
+                event = replace(
+                    event,
+                    error=redact(event.error)[:EVENT_TEXT_LENGTH],
+                    wakeup=redact(event.wakeup)[:EVENT_TEXT_LENGTH],
+                    messages=redact(event.messages)[:EVENT_TEXT_LENGTH],
                 )
+                async_dispatcher_send(self._hass, SIGNAL_STREAM, event)
             line = redact(raw_line)
             # go2rtc prints only the time of day; the kept lines span days.
             self.output.append(f"{dt_util.now():%Y-%m-%d} {line}")

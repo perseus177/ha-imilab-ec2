@@ -114,17 +114,20 @@ _TEXT: dict[Reason, _Text] = {
     Reason.OTHER: _Text("the stream failed", "The error below is all that is known"),
 }
 
+_QUOTED = r'"(?:[^"\\]|\\.)*"'
 _FAILED = re.compile(
     r"xiaomi: open failed did=(?P<did>\S*) mac=(?P<mac>\S*) stage=(?P<stage>\w+) "
-    r'after=(?P<after>[\d.]+)s error=(?P<error>".*")\s*$'
+    rf"after=(?P<after>[\d.]+)s wakeup=(?P<wakeup>{_QUOTED}) "
+    rf"messages=(?P<messages>{_QUOTED}) error=(?P<error>{_QUOTED})"
 )
 _OPENED = re.compile(
-    r"xiaomi: opened did=(?P<did>\S*) mac=(?P<mac>\S*) after=(?P<after>[\d.]+)s"
+    r"xiaomi: opened did=(?P<did>\S*) mac=(?P<mac>\S*) after=(?P<after>[\d.]+)s "
+    rf"wakeup=(?P<wakeup>{_QUOTED}) messages=(?P<messages>{_QUOTED})"
 )
 # go2rtc's own line about a stream that was running. It quotes the error only
 # when it has to.
 _LOST = re.compile(
-    r'\berror=(?P<error>"(?:[^"\\]|\\.)*"|\S+) '
+    rf"\berror=(?P<error>{_QUOTED}|\S+) "
     r"url=xiaomi://\S*?[?&]mac=(?P<mac>[0-9A-Fa-f]{12})"
 )
 _STOPPED = re.compile(
@@ -146,6 +149,11 @@ class StreamEvent:
     reason: Reason | None = None
     error: str = ""
     after: float | None = None
+    # The cloud's answer to the wake-up call, and what the gateway said on its
+    # own. Neither is interpreted: it is not known yet what they look like when
+    # all is well.
+    wakeup: str = ""
+    messages: str = ""
 
 
 def _unquote(text: str) -> str:
@@ -198,10 +206,16 @@ def parse(line: str) -> StreamEvent | None:
             reason=classify(match["stage"], error),
             error=error,
             after=float(match["after"]),
+            wakeup=_unquote(match["wakeup"]),
+            messages=_unquote(match["messages"]),
         )
     if match := _OPENED.search(line):
         return StreamEvent(
-            kind="opened", mac=match["mac"].lower(), after=float(match["after"])
+            kind="opened",
+            mac=match["mac"].lower(),
+            after=float(match["after"]),
+            wakeup=_unquote(match["wakeup"]),
+            messages=_unquote(match["messages"]),
         )
     if match := _STOPPED.search(line):
         return StreamEvent(kind="stopped", mac=match["mac"].lower())
@@ -231,6 +245,8 @@ class StreamHealth:
     state: str | None = None
     error: str = ""
     gateway: str = ""
+    wakeup: str = ""
+    messages: str = ""
     opened_at: datetime | None = None
     stopped_at: datetime | None = None
     failed_at: datetime | None = None
@@ -245,6 +261,8 @@ class StreamHealth:
         failures, self.failures = self.failures, 0
         self.state = OK
         self.error = self.gateway = ""
+        self.wakeup = event.wakeup
+        self.messages = event.messages
         self.opened_at = now
         self.stopped_at = None
         self.wake_seconds = event.after
@@ -258,11 +276,15 @@ class StreamHealth:
         self.stopped_at = now
         return (now - self.opened_at).total_seconds()
 
-    def failed(self, reason: Reason, error: str, gateway: str, now: datetime) -> bool:
+    def failed(
+        self, event: StreamEvent, reason: Reason, gateway: str, now: datetime
+    ) -> bool:
         """Note a failure; returns whether it deserves a warning."""
         self.state = reason.value
-        self.error = error
+        self.error = event.error
         self.gateway = gateway
+        self.wakeup = event.wakeup
+        self.messages = event.messages
         self.failed_at = now
         self.failures += 1
         if (
@@ -295,18 +317,17 @@ def refine(reason: Reason, gateway_answers: bool | None) -> Reason:
 
 
 def describe(
-    camera_name: str,
-    reason: Reason,
-    *,
-    gateway: str,
-    camera: str,
-    error: str,
-    after: float | None,
+    camera_name: str, reason: Reason, event: StreamEvent, *, gateway: str, camera: str
 ) -> str:
     """One log message: what failed, the gateway, the camera, what to do."""
     problem, advice = _TEXT[reason]
-    waited = f" after {after:.0f} s" if after is not None else ""
+    waited = f" after {event.after:.0f} s" if event.after is not None else ""
+    details = [f"go2rtc{waited}: {event.error or 'no detail'}"]
+    if event.wakeup:
+        details.append(f"wake-up call: {event.wakeup}")
+    if event.messages:
+        details.append(f"gateway messages: {event.messages}")
     return (
         f"{camera_name}: {problem}. Gateway: {gateway}. Camera: {camera}. "
-        f"{advice}. (go2rtc{waited}: {error or 'no detail'})"
+        f"{advice}. ({'; '.join(details)})"
     )

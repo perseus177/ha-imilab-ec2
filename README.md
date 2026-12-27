@@ -163,8 +163,9 @@ The same is available as two diagnostic sensors, whose history shows when
 things went wrong:
 
 * **Stream status** on the camera: how the last attempt to open it ended, with
-  the reason, the advice and the original error as attributes. It is unknown
-  until somebody opens the camera, because finding out would wake it.
+  the reason, the advice and the original error as attributes, together with the
+  answer to the wake-up call and whatever the gateway said on its own. It is
+  unknown until somebody opens the camera, because finding out would wake it.
 * **Status** on the gateway: online, reachable only through the cloud, or
   offline.
 
@@ -173,9 +174,9 @@ things went wrong:
 If the camera asks for a passcode or a fingerprint in the Mi Home app, the Xiaomi
 cloud issues no stream credentials and the stream status is *Protected in Mi
 Home, passcode needed*. Either turn the protection off, or enter the passcode
-under ⋮ → **Reconfigure** on the integration entry. Sending the passcode follows
-what the app does, but it has not been confirmed on a protected camera yet;
-please report whether it works for you.
+under ⋮ → **Reconfigure** on the integration entry. That a protected camera gets
+no credentials is confirmed; that sending the passcode helps is not yet, it only
+follows what the app does. Please report whether it works for you.
 
 ## When the battery drains quickly
 

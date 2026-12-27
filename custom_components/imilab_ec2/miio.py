@@ -94,6 +94,14 @@ def _as_int(value: Any) -> int | None:
         return None
 
 
+def unreachable(host: str) -> str:
+    """Why nothing can be read from a gateway that does not answer at all."""
+    return (
+        f"{host} does not answer the miio handshake on UDP {MIIO_PORT}: "
+        "unreachable from Home Assistant, or not this address"
+    )
+
+
 def ping(host: str, tries: int = 3, timeout: float = 2.0) -> int | None:
     """The device id answering miio at `host`, or None if nothing does.
 
@@ -280,10 +288,7 @@ class MiioGateway:
         try:
             did = self.handshake()
         except MiioError:
-            return (
-                f"{self._host} does not answer the miio handshake on UDP "
-                f"{MIIO_PORT}: unreachable from Home Assistant, or not this address"
-            )
+            return unreachable(self._host)
         if expected_did is not None and str(did) != str(expected_did):
             return (
                 f"{self._host} answers as device {did}, not the gateway "
