@@ -51,6 +51,7 @@ from homeassistant.helpers.selector import (
     SelectSelectorMode,
     TextSelector,
     TextSelectorConfig,
+    TextSelectorType,
 )
 
 from .const import (
@@ -60,6 +61,7 @@ from .const import (
     CONF_GATEWAY_HOST,
     CONF_GATEWAY_TOKEN,
     CONF_PASS_TOKEN,
+    CONF_PASSCODE,
     CONF_PASSWORD,
     CONF_RTSP_LISTEN,
     CONF_USER_ID,
@@ -135,6 +137,16 @@ def _macs_schema(default: str = "") -> vol.Schema:
             vol.Required(CONF_MACS, default=default): TextSelector(
                 TextSelectorConfig(multiline=True)
             )
+        }
+    )
+
+
+def _reconfigure_schema(macs: str, passcode: str | None) -> vol.Schema:
+    return _macs_schema(macs).extend(
+        {
+            vol.Optional(
+                CONF_PASSCODE, description={"suggested_value": passcode}
+            ): TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
         }
     )
 
@@ -724,7 +736,7 @@ class Ec2ConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Change which cameras an existing gateway entry streams."""
+        """Change the cameras of a gateway entry, or their passcode."""
         entry = self._get_reconfigure_entry()
         errors: dict[str, str] = {}
         if user_input is not None:
@@ -732,12 +744,18 @@ class Ec2ConfigFlow(ConfigFlow, domain=DOMAIN):
             if cameras is None:
                 errors["base"] = "invalid_macs"
             else:
-                return self.async_update_reload_and_abort(
-                    entry, data={**entry.data, CONF_CAMERAS: cameras}
-                )
+                data = {**entry.data, CONF_CAMERAS: cameras}
+                # An emptied field means the protection was turned off.
+                data.pop(CONF_PASSCODE, None)
+                if passcode := user_input.get(CONF_PASSCODE, "").strip():
+                    data[CONF_PASSCODE] = passcode
+                return self.async_update_reload_and_abort(entry, data=data)
         return self.async_show_form(
             step_id="reconfigure",
-            data_schema=_macs_schema(format_cameras(entry.data.get(CONF_CAMERAS, []))),
+            data_schema=_reconfigure_schema(
+                format_cameras(entry.data.get(CONF_CAMERAS, [])),
+                entry.data.get(CONF_PASSCODE),
+            ),
             errors=errors,
         )
 

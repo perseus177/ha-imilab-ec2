@@ -3,17 +3,19 @@
 The camera list and its state (battery, wifi, motion) come from the gateway's
 `get_camera_list`, read from the first source that works:
 
-  * **Local** -- a valid gateway miio token, polled on the LAN every 15 s.
+  * **Local** -- a valid gateway miio token, asked on the LAN every 30 min.
     Free as far as the cameras are concerned: the gateway is mains powered and
     answers from its own state, so nothing here ever wakes a camera.
-  * **Cloud** -- the same call relayed by the Xiaomi cloud, once a minute. Some
-    gateways reject their local token, even one the cloud just issued; the
-    cloud path needs only the account. The LAN is retried every half hour.
+  * **Cloud** -- the same call relayed by the Xiaomi cloud, for when the LAN
+    does not answer; it needs only the account.
   * **Static** -- neither works. The camera list comes from the config entry;
     streaming still works, only the sensors are missing.
 
 The last motion event comes from the gateway's event history in the cloud,
 which is the only place that records when it happened.
+
+It also keeps the record of every attempt to open a camera, and writes the
+failures to the log together with the state of the gateway and of the camera.
 """
 
 from __future__ import annotations
@@ -26,22 +28,44 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util import dt as dt_util
 
 from .const import (
+    BATTERY_LOW,
     DOMAIN,
     EVENT_INTERVAL,
     EVENT_LOOKBACK_DAYS,
+    PING_INTERVAL,
     STALE_GRACE,
     STATE_INTERVAL,
     STATE_RETRY_INTERVAL,
 )
 from .go2rtc_manager import Go2rtcManager
-from .miio import CameraInfo, MiioError, MiioGateway
+from .miio import CameraInfo, MiioError, MiioGateway, ping
+from .stream_health import (
+    Reason,
+    StreamEvent,
+    StreamHealth,
+    describe,
+    explain,
+    refine,
+)
 from .xiaomi_cloud import XiaomiCloud, XiaomiCloudError
 
 _LOGGER = logging.getLogger(__name__)
+
+GATEWAY_ONLINE = "online"
+# Not reachable on the LAN, but the cloud still talks to it.
+GATEWAY_CLOUD_ONLY = "cloud_only"
+GATEWAY_OFFLINE = "offline"
+GATEWAY_STATES = [GATEWAY_ONLINE, GATEWAY_CLOUD_ONLY, GATEWAY_OFFLINE]
+
+
+def _local(moment: datetime | None) -> str | None:
+    """A time for a log message, in Home Assistant's time zone."""
+    return f"{dt_util.as_local(moment):%Y-%m-%d %H:%M}" if moment else None
 
 
 @dataclass
@@ -112,11 +136,13 @@ class CloudSource:
         credentials: Callable[[], tuple[str, str]],
         country: str,
         did: str,
+        passcode: str | None = None,
     ) -> None:
         self._factory = cloud_factory
         self._credentials = credentials
         self.country = country
         self.did = did
+        self._passcode = passcode
         self._cloud: XiaomiCloud | None = None
 
     async def _async_call(self, func):
@@ -165,7 +191,7 @@ class CloudSource:
 
     async def async_p2p_probe(self) -> dict[str, Any]:
         return await self._async_call(
-            lambda cloud: cloud.async_p2p_probe(self.country, self.did)
+            lambda cloud: cloud.async_p2p_probe(self.country, self.did, self._passcode)
         )
 
 
@@ -194,6 +220,7 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
             if gateway or cloud
             else None,
         )
+        self._host = host
         self._gateway = gateway
         self._cloud = cloud
         self._fallback = {camera.slug: camera for camera in fallback}
@@ -216,6 +243,15 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
         self.diagnosis: str | None = None
         self.cloud_error: str | None = None
         self.event_reply: Any = None
+        # One of GATEWAY_STATES, or None before the first read.
+        self.gateway_state: str | None = None
+        # The gateway's last sign of life: when it was asked, and which device
+        # id answered at its address, if any did.
+        self._ping_at: float | None = None
+        self._ping_did: int | None = None
+        # What became of the streams, per camera slug.
+        self.streams: dict[str, StreamHealth] = {}
+        self._low_battery: set[str] = set()
 
     @property
     def live(self) -> bool:
@@ -238,8 +274,15 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
     async def _async_read_state(self) -> dict[str, CameraInfo]:
         """Ask the gateway for its cameras, on the LAN or through the cloud."""
         cameras = await self._async_local()
+        answers = cameras is not None or await self._async_gateway_answers()
         if cameras is None:
             cameras = await self._async_cloud_list()
+        if answers:
+            self._set_gateway_state(GATEWAY_ONLINE)
+        elif cameras is not None:
+            self._set_gateway_state(GATEWAY_CLOUD_ONLY)
+        else:
+            self._set_gateway_state(GATEWAY_OFFLINE)
         if (
             cameras is None
             and self._last_live_at is not None
@@ -273,7 +316,153 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
                 slug: found.get(slug, camera) for slug, camera in self._fallback.items()
             }
         self.names = camera_names(list(found.values()), self.gateway_name)
+        self._log_batteries(found)
         return found
+
+    def _set_gateway_state(self, state: str) -> None:
+        if state != self.gateway_state:
+            _LOGGER.info(
+                "%s gateway: %s (was %s)", self.gateway_name, state, self.gateway_state
+            )
+        self.gateway_state = state
+
+    def _log_batteries(self, cameras: dict[str, CameraInfo]) -> None:
+        """Follow each camera's battery in the log; warn once when it is low."""
+        for slug, camera in cameras.items():
+            if camera.battery is None:
+                continue
+            before = (self.data or {}).get(slug)
+            if before is not None and before.battery != camera.battery:
+                _LOGGER.info(
+                    "%s: battery %s %% (was %s %%)",
+                    self.name_for(slug),
+                    camera.battery,
+                    before.battery,
+                )
+            if camera.battery > BATTERY_LOW:
+                self._low_battery.discard(slug)
+            elif slug not in self._low_battery:
+                self._low_battery.add(slug)
+                _LOGGER.warning(
+                    "%s: battery is down to %s %%, charge the camera",
+                    self.name_for(slug),
+                    camera.battery,
+                )
+
+    async def _async_gateway_answers(self) -> bool:
+        """Whether the gateway itself answers at its address on the LAN."""
+        now = time.monotonic()
+        if self._ping_at is None or now - self._ping_at >= PING_INTERVAL:
+            self._ping_did = await self.hass.async_add_executor_job(ping, self._host)
+            self._ping_at = time.monotonic()
+        return self._ping_did is not None and (
+            self._gateway_did is None or str(self._ping_did) == str(self._gateway_did)
+        )
+
+    # -- streams --------------------------------------------------------------
+
+    @callback
+    def async_stream_event(self, event: StreamEvent) -> None:
+        """Note what go2rtc says about a stream of one of our cameras."""
+        slug = event.mac
+        if slug not in (self.data or {}):
+            return
+        health = self.streams.setdefault(slug, StreamHealth())
+        name = self.name_for(slug)
+        now = dt_util.utcnow()
+        if event.kind == "opened":
+            failures = health.opened(event, now)
+            _LOGGER.info(
+                "%s: video started after %.0f s%s",
+                name,
+                event.after or 0,
+                f", {failures} failed attempt(s) before" if failures else "",
+            )
+            self.async_update_listeners()
+            return
+
+        if (seconds := health.stopped(now)) is not None:
+            _LOGGER.info("%s: video stopped after %.0f s", name, seconds)
+            self.async_update_listeners()
+        if event.reason is not None:
+            self.hass.async_create_task(
+                self._async_stream_failed(event, event.reason, now),
+                f"{DOMAIN} stream failure {slug}",
+            )
+
+    async def _async_stream_failed(
+        self, event: StreamEvent, reason: Reason, noted_at: datetime
+    ) -> None:
+        """Look at the gateway, then record and log why a stream failed."""
+        slug = event.mac
+        health = self.streams[slug]
+        answers = await self._async_gateway_answers()
+        if health.opened_at is not None and health.opened_at > noted_at:
+            return  # The next attempt has worked in the meantime.
+        if answers:
+            self._set_gateway_state(GATEWAY_ONLINE)
+        elif self.gateway_state == GATEWAY_ONLINE:
+            # Not what the last read said; have the next update look again.
+            self._state_check_at = 0.0
+
+        gateway = self._gateway_text(answers)
+        reason = refine(reason, answers)
+        message = describe(
+            self.name_for(slug),
+            reason,
+            gateway=gateway,
+            camera=self._camera_text(slug),
+            error=event.error,
+            after=event.after,
+        )
+        if health.failed(reason, event.error, gateway, noted_at):
+            _LOGGER.warning(message)
+        else:
+            _LOGGER.debug("%s (attempt %d)", message, health.failures)
+        self.async_update_listeners()
+
+    def _gateway_text(self, answers: bool) -> str:
+        if answers:
+            return f"online at {self._host}"
+        if self._ping_did is not None:
+            return f"another device now answers at {self._host}"
+        text = f"does not answer at {self._host}"
+        return f"{text}, cloud says: {self.cloud_error}" if self.cloud_error else text
+
+    def _camera_text(self, slug: str) -> str:
+        camera = self.data[slug]
+        parts = [
+            # An old value on purpose: a flat camera reports no new one.
+            f"battery {camera.battery} % when it last reported"
+            if camera.battery is not None
+            else "battery unknown"
+        ]
+        # The event history belongs to the gateway, not to one of its cameras.
+        if len(self.data) == 1 and self.last_motion:
+            parts.append(f"last motion {_local(self.last_motion)}")
+        opened = _local(self.streams[slug].opened_at)
+        parts.append(
+            f"last video {opened}"
+            if opened
+            else "no video since Home Assistant started"
+        )
+        return ", ".join(parts)
+
+    def stream_attributes(self, slug: str) -> dict[str, Any]:
+        """The stream record of one camera, for its sensor and diagnostics."""
+        health = self.streams.get(slug) or StreamHealth()
+        problem, advice = explain(health.state)
+        return {
+            "status": health.state,
+            "problem": problem,
+            "advice": advice,
+            "gateway": health.gateway or None,
+            "error": health.error or None,
+            "failed_attempts": health.failures,
+            "last_failure": _local(health.failed_at),
+            "last_video": _local(health.opened_at),
+            "wake_seconds": health.wake_seconds,
+        }
 
     async def _async_local(self) -> list[CameraInfo] | None:
         if self._gateway is None:
@@ -289,16 +478,19 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
                     self._gateway.diagnose, self._gateway_did
                 )
                 _LOGGER.warning(
-                    "Gateway did not answer get_camera_list on the LAN (%s); "
+                    "%s gateway did not answer get_camera_list on the LAN (%s); "
                     "using the cloud instead and trying the LAN again at the next "
                     "read. Diagnosis: %s",
+                    self.gateway_name,
                     err,
                     self.diagnosis,
                 )
                 self._warned_local = True
             return None
         if self._warned_local:
-            _LOGGER.info("Gateway answers get_camera_list on the LAN again")
+            _LOGGER.info(
+                "%s gateway answers get_camera_list on the LAN again", self.gateway_name
+            )
         self._warned_local = False
         self.last_error = self.diagnosis = None
         self.source = "local"
@@ -313,16 +505,19 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
             self.cloud_error = str(err)
             if not self._warned_cloud:
                 _LOGGER.warning(
-                    "The cloud could not list the gateway's cameras either: %s; "
+                    "%s gateway: the cloud could not list its cameras either: %s; "
                     "keeping the last reading, if any, for up to %d min, then the "
                     "sensors go unavailable",
+                    self.gateway_name,
                     err,
                     STALE_GRACE // 60,
                 )
                 self._warned_cloud = True
             return None
         if self._warned_cloud:
-            _LOGGER.info("The cloud lists the gateway's cameras again")
+            _LOGGER.info(
+                "%s gateway: the cloud lists its cameras again", self.gateway_name
+            )
         self._warned_cloud = False
         self.cloud_error = None
         self.source = "cloud"

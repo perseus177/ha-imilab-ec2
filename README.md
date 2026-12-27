@@ -145,12 +145,44 @@ the same at INFO level (`P2P key rotated ... was in use for between ...`).
   roughly every four hours. The integration asks the gateway for it every 30
   minutes; a camera that is off or flat keeps showing its last value.
 
+## When a stream does not start
+
+Every failure is written to the Home Assistant log as a warning that says what
+failed and in what state the gateway and the camera are, for example:
+
+> Balcony camera: the gateway accepted the connection, but the camera sent no
+> video. Gateway: online at 192.168.1.20. Camera: battery 100 % when it last
+> reported, last motion 2026-11-10 18:30, no video since Home Assistant started.
+> The camera is most likely off, discharged or out of range of the gateway.
+
+A viewer that keeps retrying does not repeat the warning; it comes back after an
+hour, or as soon as the reason changes. When streams start and stop, and when
+the battery level or the state of the gateway changes, is logged at INFO level.
+
+The same is available as two diagnostic sensors, whose history shows when
+things went wrong:
+
+* **Stream status** on the camera: how the last attempt to open it ended, with
+  the reason, the advice and the original error as attributes. It is unknown
+  until somebody opens the camera, because finding out would wake it.
+* **Status** on the gateway: online, reachable only through the cloud, or
+  offline.
+
+### Cameras protected in Mi Home
+
+If the camera asks for a passcode or a fingerprint in the Mi Home app, the Xiaomi
+cloud issues no stream credentials and the stream status is *Protected in Mi
+Home, passcode needed*. Either turn the protection off, or enter the passcode
+under ⋮ → **Reconfigure** on the integration entry. Sending the passcode follows
+what the app does, but it has not been confirmed on a protected camera yet;
+please report whether it works for you.
+
 ## When the battery drains quickly
 
 Download the diagnostics (integration entry → ⋮ → **Download diagnostics**).
 The `go2rtc` section lists when each stream started and stopped, so you can see
 how long the camera was kept awake. It covers the time since Home Assistant
-last started, up to 200 lines.
+last started, up to 400 lines.
 
 ## Credits
 

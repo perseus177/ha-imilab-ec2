@@ -79,7 +79,11 @@
         "title": "Cameras on this gateway",
         "description": "One per line or comma separated, optionally with a name: `B8DE5E4D1C25=Balcony`. Stream names are derived from the MAC, so changing a name does not break playlists.",
         "data": {
-          "macs": "Camera MACs"
+          "macs": "Camera MACs",
+          "passcode": "Mi Home passcode"
+        },
+        "data_description": {
+          "passcode": "Only if the camera is protected by a passcode or fingerprint in the Mi Home app; Xiaomi issues no stream credentials without it. Leave empty otherwise."
         }
       }
     },
@@ -133,6 +137,34 @@
       },
       "last_motion": {
         "name": "Last motion"
+      },
+      "stream_status": {
+        "name": "Stream status",
+        "state": {
+          "ok": "OK",
+          "cloud_unreachable": "Xiaomi cloud unreachable",
+          "cloud_login": "Xiaomi account refused",
+          "cloud_refused": "Refused by the Xiaomi cloud",
+          "passcode_needed": "Protected in Mi Home, passcode needed",
+          "passcode_refused": "Mi Home passcode not accepted",
+          "no_credentials": "No credentials from the cloud",
+          "gateway_offline": "Gateway offline",
+          "gateway_no_p2p": "Gateway does not answer the video connection",
+          "gateway_login": "Gateway refused the login",
+          "gateway_silent": "Gateway stopped answering",
+          "camera_no_video": "Camera sends no video",
+          "camera_bad_video": "Camera sends no usable picture",
+          "connection_lost": "Video interrupted",
+          "other": "Failed, see the log"
+        }
+      },
+      "gateway_status": {
+        "name": "Status",
+        "state": {
+          "online": "Online",
+          "cloud_only": "Only through the cloud",
+          "offline": "Offline"
+        }
       },
       "p2p_key_since": {
         "name": "P2P key since"

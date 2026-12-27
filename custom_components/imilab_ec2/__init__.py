@@ -12,6 +12,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.event import async_track_time_interval
 
 from .auth import TokenRenewer
@@ -23,6 +24,7 @@ from .const import (
     CONF_GATEWAY_HOST,
     CONF_GATEWAY_TOKEN,
     CONF_PASS_TOKEN,
+    CONF_PASSCODE,
     CONF_RTSP_LISTEN,
     CONF_USER_ID,
     CONF_WEBRTC_LISTEN,
@@ -34,7 +36,12 @@ from .const import (
     TOKEN_CHECK_INTERVAL,
 )
 from .coordinator import CloudSource, Ec2Coordinator, Ec2RuntimeData, static_camera
-from .go2rtc_manager import Go2rtcError, Go2rtcManager, build_streams
+from .go2rtc_manager import (
+    SIGNAL_STREAM,
+    Go2rtcError,
+    Go2rtcManager,
+    build_streams,
+)
 from .miio import MiioError, MiioGateway
 from .xiaomi_cloud import XiaomiCloud
 
@@ -68,6 +75,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: Ec2ConfigEntry) -> bool:
         # the app's default and the bare API host.
         country=entry.data.get(CONF_COUNTRY) or "cn",
         did=str(entry.data[CONF_GATEWAY_DID]),
+        passcode=entry.data.get(CONF_PASSCODE),
     )
     coordinator = Ec2Coordinator(
         hass,
@@ -108,6 +116,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: Ec2ConfigEntry) -> bool:
         gateway_id=gateway_id,
         lan_host=host_ip_for_players(hass, host),
         gateway_device_id=gateway_device.id,
+    )
+
+    # Before go2rtc starts, so that no stream event is missed.
+    entry.async_on_unload(
+        async_dispatcher_connect(hass, SIGNAL_STREAM, coordinator.async_stream_event)
     )
 
     # Renew the account token by ourselves whenever it goes stale, the way the
@@ -194,6 +207,7 @@ async def _async_rebuild_go2rtc(
     """
     manager = _async_get_manager(hass)
     accounts: dict[str, str] = {}
+    passcodes: dict[str, str] = {}
     streams = []
 
     for entry in hass.config_entries.async_entries(DOMAIN):
@@ -203,6 +217,8 @@ async def _async_rebuild_go2rtc(
         if data is None:
             continue
         accounts[entry.data[CONF_USER_ID]] = entry.data[CONF_PASS_TOKEN]
+        if passcode := entry.data.get(CONF_PASSCODE):
+            passcodes[str(entry.data[CONF_GATEWAY_DID])] = passcode
         streams.extend(
             build_streams(
                 user_id=entry.data[CONF_USER_ID],
@@ -213,8 +229,8 @@ async def _async_rebuild_go2rtc(
             )
         )
 
-    await manager.async_write_config(accounts, streams)
-    await manager.async_apply(accounts, streams)
+    await manager.async_write_config(accounts, streams, passcodes)
+    await manager.async_apply(streams)
 
 
 def host_ip_for_players(hass: HomeAssistant, gateway_host: str) -> str:

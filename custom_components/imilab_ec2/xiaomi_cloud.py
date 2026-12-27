@@ -148,6 +148,8 @@ class CloudDevice:
     local_ip: str | None
     token: str | None
     country: str
+    # As Mi Home reports it: 1 when a passcode protects the device.
+    passcode_set: int | None = None
 
     @property
     def is_ec2_gateway(self) -> bool:
@@ -746,7 +748,9 @@ class XiaomiCloud:
         events = [item for item in reply.get("result") or [] if isinstance(item, dict)]
         return (events[0] if events else None), reply
 
-    async def async_p2p_probe(self, country: str, did: str) -> dict[str, Any]:
+    async def async_p2p_probe(
+        self, country: str, did: str, passcode: str | None = None
+    ) -> dict[str, Any]:
         """What the cloud answers when asked for P2P credentials, without them.
 
         go2rtc makes the first of these calls before every connection. For some
@@ -759,7 +763,11 @@ class XiaomiCloud:
         # Any 32 bytes are a valid public key, and nobody will use this one.
         key = os.urandom(32).hex()
         legacy = {"did": did, "toSignAppData": key}
-        probe = {
+        if passcode:
+            legacy["pincode"] = passcode
+        probe: dict[str, Any] = {
+            "passcode_sent": bool(passcode),
+            "passcode_set_in_mi_home": await self._async_passcode_set(country, did),
             "devicepass": await self._async_probe(
                 country, "/device/devicepass", legacy
             ),
@@ -779,6 +787,17 @@ class XiaomiCloud:
             )
             probe["devicepass_other_servers"] = dict(zip(others, replies, strict=True))
         return probe
+
+    async def _async_passcode_set(self, country: str, did: str) -> Any:
+        """Whether Mi Home protects the device, as far as the device list says."""
+        try:
+            gateways = await self.async_find_gateways(country)
+        except (XiaomiCloudError, ValueError) as err:
+            return f"unknown: {err}"
+        for gateway in gateways:
+            if gateway.did == did:
+                return gateway.passcode_set
+        return "unknown: not in the device list"
 
     async def _async_probe(
         self, country: str, path: str, payload: dict[str, str]
@@ -874,6 +893,11 @@ class XiaomiCloud:
                 local_ip=device.get("localip") or None,
                 token=device.get("token") or None,
                 country=country,
+                passcode_set=(
+                    extra.get("isSetPincode")
+                    if isinstance(extra := device.get("extra"), dict)
+                    else None
+                ),
             )
             for device in result.get("device_info") or []
             if isinstance(device, dict)

@@ -192,6 +192,9 @@ class Ec2Camera(CoordinatorEntity[Ec2Coordinator], Camera):
             )
             for suffix in STREAM_QUALITIES
         }
+        stream = self.coordinator.stream_attributes(self._camera_slug)
+        attributes["stream_status"] = stream["status"]
+        attributes["stream_problem"] = stream["problem"]
         attributes["snapshot_at"] = (
             self._last_image_at.isoformat() if self._last_image_at else None
         )
@@ -292,7 +295,8 @@ class Ec2Camera(CoordinatorEntity[Ec2Coordinator], Camera):
                     "Camera %s: stream could not be started yet", self._stream.name
                 )
                 return
-        _LOGGER.warning(
+        # The coordinator logs why, as soon as go2rtc gives up.
+        _LOGGER.debug(
             "Camera %s did not come up within %d s", self._stream.name, WAKE_TIMEOUT
         )
 

@@ -17,6 +17,7 @@ from . import Ec2ConfigEntry
 from .const import (
     CONF_GATEWAY_TOKEN,
     CONF_PASS_TOKEN,
+    CONF_PASSCODE,
     CONF_PASSWORD,
     CONF_USER_ID,
     CONF_USERNAME,
@@ -24,6 +25,7 @@ from .const import (
 
 TO_REDACT = {
     CONF_PASS_TOKEN,
+    CONF_PASSCODE,
     CONF_PASSWORD,
     CONF_USERNAME,
     CONF_USER_ID,
@@ -41,6 +43,7 @@ async def async_get_config_entry_diagnostics(
         # Present or not matters more than the value, which stays private.
         "has_pass_token": bool(entry.data.get(CONF_PASS_TOKEN)),
         "has_gateway_token": bool(entry.data.get(CONF_GATEWAY_TOKEN)),
+        "has_passcode": bool(entry.data.get(CONF_PASSCODE)),
         "has_credentials": bool(entry.data.get(CONF_PASSWORD)),
         "user_id_set": bool(entry.data.get(CONF_USER_ID)),
     }
@@ -57,6 +60,7 @@ async def async_get_config_entry_diagnostics(
     data["gateway"] = {
         "live": coordinator.live,
         "last_update_success": coordinator.last_update_success,
+        "state": coordinator.gateway_state,
         "last_error": coordinator.last_error,
         "diagnosis": coordinator.diagnosis,
         "source": coordinator.source,
@@ -67,6 +71,9 @@ async def async_get_config_entry_diagnostics(
         "last_event": coordinator.last_event,
         "event_reply": str(coordinator.event_reply)[:2000],
         "cameras": [asdict(camera) for camera in (coordinator.data or {}).values()],
+    }
+    data["streams"] = {
+        slug: coordinator.stream_attributes(slug) for slug in coordinator.data or {}
     }
     data["go2rtc"] = {
         "pid": manager.pid,

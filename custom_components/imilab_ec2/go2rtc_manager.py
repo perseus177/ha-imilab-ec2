@@ -26,7 +26,7 @@ import re
 import stat
 from collections import deque
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs
@@ -47,16 +47,17 @@ from .const import (
     QUALITY_LABELS,
     STREAM_QUALITIES,
 )
+from .stream_health import is_viewer_echo, parse
 
 _LOGGER = logging.getLogger(__name__)
 
 # Our own release, not AlexxIT's. Pinned on purpose.
 RELEASE_REPO = "perseus177/ha-imilab-ec2"
-BINARY_VERSION = "1.9.14-ec2.5"
+BINARY_VERSION = "1.9.14-ec2.6"
 DOWNLOAD_TIMEOUT = 300
 # go2rtc output kept in memory for the diagnostics download and for the
 # post-mortem logged when the process dies.
-OUTPUT_LINES = 200
+OUTPUT_LINES = 400
 POST_MORTEM_LINES = 20
 # Anything that looks like a credential is masked before a line is kept or
 # logged: the account in a stream URL, Xiaomi passTokens (V1:...),
@@ -69,6 +70,11 @@ _SECRET = re.compile(
     r"|(\b(?:token|pass\w*|client_private|sign|uid)=)(?!(?:true|false)\b)[^&\s]+",
     re.IGNORECASE,
 )
+# A failed cloud request is reported with its whole URL, and a login URL carries
+# tickets and signatures under names of its own.
+_URL_QUERY = re.compile(r"(https?://[^\s\"?]+)\?[^\s\"]+")
+# Longest error text passed on; a refused login quotes a whole reply.
+ERROR_LENGTH = 300
 # Each `xiaomi: dial` line names the gateway (did) and the key it presented
 # (device_public); a line about reused credentials precedes a dial that went
 # without the cloud.
@@ -78,12 +84,15 @@ _REUSE = re.compile(r"reusing P2P credentials for did=(\d+)")
 SIGNAL_P2P = f"{DOMAIN}_p2p_key"
 # Fired with the camera MAC when go2rtc dials a camera for a viewer.
 SIGNAL_DIAL = f"{DOMAIN}_dial"
+# Fired with a StreamEvent whenever a camera's stream starts, stops or fails.
+SIGNAL_STREAM = f"{DOMAIN}_stream"
 # A viewer going away mid-write is not a fault of anything here.
 _CLIENT_GONE = ("broken pipe", "connection reset by peer")
 
 
 def redact(line: str) -> str:
     """Mask credentials in one line of go2rtc output."""
+    line = _URL_QUERY.sub(r"\1?***", line)
     return _SECRET.sub(lambda m: (m.group(1) or m.group(2) or "") + "***", line)
 
 
@@ -180,11 +189,11 @@ class Go2rtcManager:
         # the cameras survive without internet.
         self.p2p: dict[str, dict[str, Any]] = {}
         self._reuse_pending: set[str] = set()
-        # Accounts in the config as last written, and as the running process
-        # read them at start. go2rtc takes account tokens only from its config
-        # at start, so a new account needs a restart; streams it takes live.
-        self._config_accounts: set[str] = set()
-        self.running_accounts: set[str] = set()
+        # Accounts and passcodes in the config as last written, and as the
+        # running process read them at start. go2rtc takes both only from its
+        # config at start, so a change needs a restart; streams it takes live.
+        self._config_access: tuple[set[str], dict[str, str]] = (set(), {})
+        self._running_access: tuple[set[str], dict[str, str]] = (set(), {})
 
     @property
     def pid(self) -> int | None:
@@ -288,10 +297,13 @@ class Go2rtcManager:
     # -- config ---------------------------------------------------------------
 
     async def async_write_config(
-        self, accounts: dict[str, str], streams: list[StreamSpec]
+        self,
+        accounts: dict[str, str],
+        streams: list[StreamSpec],
+        passcodes: dict[str, str],
     ) -> None:
         """Render go2rtc.yaml from the entries we manage."""
-        self._config_accounts = set(accounts)
+        self._config_access = (set(accounts), dict(passcodes))
         config = {
             "api": {"listen": self.api_listen},
             "rtsp": {"listen": self.rtsp_listen},
@@ -300,9 +312,20 @@ class Go2rtcManager:
             # the devices' miio tokens -- never default to it.
             # `streams` logs when each stream starts and stops, which is how
             # long the camera was kept awake -- the first thing to know when
-            # its battery drains.
-            "log": {"level": "info", "xiaomi": "debug", "streams": "debug"},
+            # its battery drains. The rest say which viewer connected and why
+            # it could not play the video; that goes to the diagnostics.
+            "log": {
+                "level": "info",
+                "xiaomi": "debug",
+                "streams": "debug",
+                "rtsp": "debug",
+                "webrtc": "debug",
+                "mp4": "debug",
+            },
             "xiaomi": accounts,
+            # By gateway did. Not in the stream URLs: go2rtc logs those and
+            # lists them in its API.
+            "xiaomi_passcode": passcodes,
             "streams": {spec.name: spec.url for spec in streams},
         }
         await self._hass.async_add_executor_job(self._dump_config, config)
@@ -347,25 +370,23 @@ class Go2rtcManager:
                 "If this is a permission error, check that the config directory "
                 "is not mounted noexec."
             ) from err
-        self.running_accounts = set(self._config_accounts)
+        self._running_access = self._config_access
         _LOGGER.info("go2rtc started (pid %s)", self._process.pid)
 
-    async def async_apply(
-        self, accounts: dict[str, str], streams: list[StreamSpec]
-    ) -> None:
+    async def async_apply(self, streams: list[StreamSpec]) -> None:
         """Make the running process serve what the config now says.
 
         go2rtc reads its config only at start. A gateway added while it runs
         used to end up in the file and nowhere else: Home Assistant asked for
         a stream the process had never heard of, and the camera never dialled.
         Streams are added and removed live through the API, so the cameras
-        already streaming are not interrupted; a new account's token can only
-        be read at start, so that case restarts the process.
+        already streaming are not interrupted; a new account or passcode can
+        only be read at start, so that case restarts the process.
         """
         if self.pid is None:
             return  # async_start will read the file
-        if set(accounts) != self.running_accounts:
-            _LOGGER.info("go2rtc restarting to pick up a new Xiaomi account")
+        if self._config_access != self._running_access:
+            _LOGGER.info("go2rtc restarting to pick up a new account or passcode")
             await self.async_stop()
             await self.async_start()
             return
@@ -446,6 +467,12 @@ class Go2rtcManager:
             if not raw_line:
                 continue
             self._track_p2p(raw_line)
+            event = parse(raw_line)
+            if event is not None:
+                error = redact(event.error)[:ERROR_LENGTH]
+                async_dispatcher_send(
+                    self._hass, SIGNAL_STREAM, replace(event, error=error)
+                )
             line = redact(raw_line)
             # go2rtc prints only the time of day; the kept lines span days.
             self.output.append(f"{dt_util.now():%Y-%m-%d} {line}")
@@ -453,11 +480,15 @@ class Go2rtcManager:
                 _LOGGER.warning("go2rtc: Xiaomi cloud refused the account: %s", line)
                 if self.on_auth_failure is not None:
                     self._hass.async_create_task(self.on_auth_failure())
+            elif event is not None or is_viewer_echo(line):
+                # The coordinator puts a stream failure into words, once, with
+                # the state of the gateway and of the camera.
+                _LOGGER.debug("go2rtc: %s", line)
             elif any(reason in line for reason in _CLIENT_GONE):
                 _LOGGER.debug("go2rtc: %s", line)
+            elif " DBG " in line and "codecs not matched" not in line:
+                _LOGGER.debug("go2rtc: %s", line)
             elif " ERR " in line or " WRN " in line or "error" in line:
-                # WRN carries the stream failures (EOF, timeouts) that explain
-                # "the camera did not open"; at debug they were invisible.
                 _LOGGER.warning("go2rtc: %s", line)
             else:
                 _LOGGER.debug("go2rtc: %s", line)

@@ -1,0 +1,305 @@
+"""What became of each attempt to open a camera, and whose fault it was.
+
+A stream crosses three parties: the Xiaomi cloud issues the credentials, the
+gateway accepts the connection, the camera sends the video. go2rtc reports a
+failure of any of them in terms such as `EOF` or `i/o timeout`, which say
+nothing about which one to look at. This module turns its output into a reason
+that names the party.
+
+Nothing here imports Home Assistant, so it can be tested on its own.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from enum import StrEnum
+
+# The same failure is written to the log again only after this long. A viewer
+# left open retries every few seconds, and that must not fill the log.
+REPEAT_WARNING = timedelta(hours=1)
+
+
+class Reason(StrEnum):
+    """Why a stream did not start, or stopped on its own."""
+
+    CLOUD_UNREACHABLE = "cloud_unreachable"
+    CLOUD_LOGIN = "cloud_login"
+    CLOUD_REFUSED = "cloud_refused"
+    PASSCODE_NEEDED = "passcode_needed"
+    PASSCODE_REFUSED = "passcode_refused"
+    NO_CREDENTIALS = "no_credentials"
+    GATEWAY_OFFLINE = "gateway_offline"
+    GATEWAY_NO_P2P = "gateway_no_p2p"
+    GATEWAY_LOGIN = "gateway_login"
+    GATEWAY_SILENT = "gateway_silent"
+    CAMERA_NO_VIDEO = "camera_no_video"
+    CAMERA_BAD_VIDEO = "camera_bad_video"
+    CONNECTION_LOST = "connection_lost"
+    OTHER = "other"
+
+
+# The state of a camera whose last attempt worked.
+OK = "ok"
+STATES = [OK, *(reason.value for reason in Reason)]
+
+# What went wrong, and what to do about it. The log puts the state of the
+# gateway and of the camera between the two.
+_TEXT: dict[Reason, tuple[str, str]] = {
+    Reason.CLOUD_UNREACHABLE: (
+        "the Xiaomi cloud could not be reached",
+        "Every connection needs credentials from the cloud. Check the internet "
+        "connection and try again",
+    ),
+    Reason.CLOUD_LOGIN: (
+        "the Xiaomi cloud refused the account",
+        "Sign in again if Home Assistant asks for it",
+    ),
+    Reason.CLOUD_REFUSED: (
+        "the Xiaomi cloud refused the request",
+        "Check that the account owns the gateway and that the region is right",
+    ),
+    Reason.PASSCODE_NEEDED: (
+        "the Xiaomi cloud issued no credentials, most likely because the camera "
+        "is protected in the Mi Home app",
+        "Enter the passcode under Reconfigure on the integration entry, or turn "
+        "off the passcode or fingerprint protection of the camera in Mi Home",
+    ),
+    Reason.PASSCODE_REFUSED: (
+        "the Xiaomi cloud issued no credentials although a passcode was sent",
+        "Check the passcode under Reconfigure on the integration entry",
+    ),
+    Reason.NO_CREDENTIALS: (
+        "the Xiaomi cloud issued no credentials for the gateway",
+        "Check that the camera works in the Mi Home app with the same account",
+    ),
+    Reason.GATEWAY_OFFLINE: (
+        "the gateway is not reachable",
+        "Check that the gateway has power and Wi-Fi and that its address has not "
+        "changed",
+    ),
+    Reason.GATEWAY_NO_P2P: (
+        "the gateway did not answer the video connection",
+        "Unplug the gateway for a minute and try again",
+    ),
+    Reason.GATEWAY_LOGIN: (
+        "the gateway did not accept the login",
+        "Try again; if it keeps happening, unplug the gateway for a minute",
+    ),
+    Reason.GATEWAY_SILENT: (
+        "the gateway accepted the connection and then stopped answering",
+        "Unplug the gateway for a minute and try again",
+    ),
+    Reason.CAMERA_NO_VIDEO: (
+        "the gateway accepted the connection, but the camera sent no video",
+        "The camera is most likely off, discharged or out of range of the gateway",
+    ),
+    Reason.CAMERA_BAD_VIDEO: (
+        "the camera sent data, but no usable picture",
+        "Try again; the signal between the camera and the gateway may be weak",
+    ),
+    Reason.CONNECTION_LOST: (
+        "the video stopped while somebody was watching",
+        "The gateway serves one viewer at a time, so Mi Home may have taken over; "
+        "otherwise the camera went off or lost its signal",
+    ),
+    Reason.OTHER: ("the stream failed", "The error below is all that is known"),
+}
+
+_FAILED = re.compile(
+    r"xiaomi: open failed did=(?P<did>\S*) mac=(?P<mac>\S*) stage=(?P<stage>\w+) "
+    r'after=(?P<after>[\d.]+)s error=(?P<error>".*")\s*$'
+)
+_OPENED = re.compile(
+    r"xiaomi: opened did=(?P<did>\S*) mac=(?P<mac>\S*) after=(?P<after>[\d.]+)s"
+)
+# go2rtc's own line about a stream that was running. It quotes the error only
+# when it has to.
+_LOST = re.compile(
+    r'\berror=(?P<error>"(?:[^"\\]|\\.)*"|\S+) '
+    r"url=xiaomi://\S*?[?&]mac=(?P<mac>[0-9A-Fa-f]{12})"
+)
+_STOPPED = re.compile(
+    r"\[streams\] stop producer url=xiaomi://\S*?[?&]mac=(?P<mac>[0-9A-Fa-f]{12})"
+)
+_NETWORK = re.compile(
+    r"timeout|deadline exceeded|no such host|dial tcp|connection re(?:fused|set)"
+    r"|unreachable|\bEOF\b|\btls\b",
+    re.IGNORECASE,
+)
+
+
+@dataclass(frozen=True)
+class StreamEvent:
+    """One thing go2rtc said about one camera."""
+
+    kind: str  # "opened", "failed", "lost" or "stopped"
+    mac: str
+    reason: Reason | None = None
+    error: str = ""
+    after: float | None = None
+
+
+def _unquote(text: str) -> str:
+    """Undo Go's quoting, as far as error texts need it."""
+    if len(text) < 2 or text[0] != '"' or text[-1] != '"':
+        return text
+    return re.sub(
+        r"\\(.)",
+        lambda match: {"n": "; ", "t": " "}.get(match.group(1), match.group(1)),
+        text[1:-1],
+    )
+
+
+def classify(stage: str, error: str) -> Reason:
+    """Which party failed, from where go2rtc was and what it got."""
+    if stage == "cloud":
+        if "no P2P credentials" in error:
+            if "passcode_sent=true" in error:
+                return Reason.PASSCODE_REFUSED
+            # Seen on a gateway whose camera was protected in Mi Home; it went
+            # away as soon as the protection was turned off (#4).
+            if "ret=-1" in error:
+                return Reason.PASSCODE_NEEDED
+            return Reason.NO_CREDENTIALS
+        if "unauthorized" in error.lower():
+            return Reason.CLOUD_LOGIN
+        if _NETWORK.search(error):
+            return Reason.CLOUD_UNREACHABLE
+        return Reason.CLOUD_REFUSED
+
+    for prefix, reason in (
+        ("tutk: connect:", Reason.GATEWAY_NO_P2P),
+        ("tutk: login:", Reason.GATEWAY_LOGIN),
+        ("xiaomi: start media:", Reason.GATEWAY_SILENT),
+        ("xiaomi: no media:", Reason.CAMERA_NO_VIDEO),
+        ("xiaomi: no video in", Reason.CAMERA_BAD_VIDEO),
+    ):
+        if error.startswith(prefix):
+            return reason
+    return Reason.OTHER
+
+
+def parse(line: str) -> StreamEvent | None:
+    """The event in one line of go2rtc output, or None."""
+    if match := _FAILED.search(line):
+        error = _unquote(match["error"])
+        return StreamEvent(
+            kind="failed",
+            mac=match["mac"].lower(),
+            reason=classify(match["stage"], error),
+            error=error,
+            after=float(match["after"]),
+        )
+    if match := _OPENED.search(line):
+        return StreamEvent(
+            kind="opened", mac=match["mac"].lower(), after=float(match["after"])
+        )
+    if match := _STOPPED.search(line):
+        return StreamEvent(kind="stopped", mac=match["mac"].lower())
+    if match := _LOST.search(line):
+        return StreamEvent(
+            kind="lost",
+            mac=match["mac"].lower(),
+            reason=Reason.CONNECTION_LOST,
+            error=_unquote(match["error"]),
+        )
+    return None
+
+
+def is_viewer_echo(line: str) -> bool:
+    """True for a viewer's copy of a failure that has its own line already.
+
+    RTSP, WebRTC and MSE each repeat the camera's error as `streams: ...`. The
+    one thing only they know is that the video cannot be played by the viewer.
+    """
+    return 'error="streams: ' in line and "codecs not matched" not in line
+
+
+@dataclass
+class StreamHealth:
+    """The record of one camera's streams since Home Assistant started."""
+
+    state: str | None = None
+    error: str = ""
+    gateway: str = ""
+    opened_at: datetime | None = None
+    stopped_at: datetime | None = None
+    failed_at: datetime | None = None
+    wake_seconds: float | None = None
+    # Failures since the last success.
+    failures: int = 0
+    _warned: str | None = field(default=None, repr=False)
+    _warned_at: datetime | None = field(default=None, repr=False)
+
+    def opened(self, event: StreamEvent, now: datetime) -> int:
+        """Note a success; returns how many failures came before it."""
+        failures, self.failures = self.failures, 0
+        self.state = OK
+        self.error = self.gateway = ""
+        self.opened_at = now
+        self.stopped_at = None
+        self.wake_seconds = event.after
+        self._warned = self._warned_at = None
+        return failures
+
+    def stopped(self, now: datetime) -> float | None:
+        """Note the end of a stream; returns how many seconds it ran."""
+        if self.opened_at is None or self.stopped_at is not None:
+            return None
+        self.stopped_at = now
+        return (now - self.opened_at).total_seconds()
+
+    def failed(self, reason: Reason, error: str, gateway: str, now: datetime) -> bool:
+        """Note a failure; returns whether it deserves a warning."""
+        self.state = reason.value
+        self.error = error
+        self.gateway = gateway
+        self.failed_at = now
+        self.failures += 1
+        if (
+            self._warned == self.state
+            and self._warned_at is not None
+            and now - self._warned_at < REPEAT_WARNING
+        ):
+            return False
+        self._warned = self.state
+        self._warned_at = now
+        return True
+
+
+def explain(state: str | None) -> tuple[str | None, str | None]:
+    """(problem, advice) for a camera's state; nothing to say when it is fine."""
+    if state is None or state == OK:
+        return None, None
+    return _TEXT[Reason(state)]
+
+
+def refine(reason: Reason, gateway_answers: bool | None) -> Reason:
+    """Tell a gateway that is gone from one that only refuses the video.
+
+    `gateway_answers` is the result of asking it for a sign of life on the LAN,
+    or None when it was not asked.
+    """
+    if reason is Reason.GATEWAY_NO_P2P and gateway_answers is False:
+        return Reason.GATEWAY_OFFLINE
+    return reason
+
+
+def describe(
+    camera_name: str,
+    reason: Reason,
+    *,
+    gateway: str,
+    camera: str,
+    error: str,
+    after: float | None,
+) -> str:
+    """One log message: what failed, the gateway, the camera, what to do."""
+    problem, advice = _TEXT[reason]
+    waited = f" after {after:.0f} s" if after is not None else ""
+    return (
+        f"{camera_name}: {problem}. Gateway: {gateway}. Camera: {camera}. "
+        f"{advice}. (go2rtc{waited}: {error or 'no detail'})"
+    )

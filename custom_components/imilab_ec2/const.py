@@ -25,6 +25,9 @@ CONF_GATEWAY_HOST: Final = "gateway_host"
 CONF_GATEWAY_TOKEN: Final = "gateway_token"
 CONF_GATEWAY_DID: Final = "gateway_did"
 CONF_CAMERAS: Final = "cameras"
+# The passcode that protects the camera in the Mi Home app, if there is one.
+# The cloud issues no P2P credentials for a protected camera without it.
+CONF_PASSCODE: Final = "passcode"
 # Where the account lives ("cn" = mainland China, the bare API host). Needed at
 # runtime for calls the cloud relays to the gateway.
 CONF_COUNTRY: Final = "country"
@@ -67,6 +70,11 @@ STATE_RETRY_INTERVAL: Final = 300
 # the sensors go unavailable. Longer than STATE_INTERVAL, so that one failed
 # read does not flap them.
 STALE_GRACE: Final = 7200
+# A battery at or below this many percent is worth a warning in the log.
+BATTERY_LOW: Final = 15
+# How long a sign of life from the gateway stays valid. A viewer left open on a
+# dead camera fails again every few seconds; the gateway is not asked each time.
+PING_INTERVAL: Final = 60
 # How far back to look for the last motion event.
 EVENT_LOOKBACK_DAYS: Final = 90
 

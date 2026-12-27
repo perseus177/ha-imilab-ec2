@@ -28,9 +28,10 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .camera import camera_device_info
 from .const import CONF_GATEWAY_DID, DOMAIN, GATEWAY_MODEL
-from .coordinator import Ec2Coordinator, Ec2RuntimeData
+from .coordinator import GATEWAY_STATES, Ec2Coordinator, Ec2RuntimeData
 from .go2rtc_manager import SIGNAL_P2P
 from .miio import CameraInfo
+from .stream_health import STATES
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -94,10 +95,83 @@ async def async_setup_entry(
         # pinned on a camera only when there is just one.
         if description.key != "last_motion" or len(slugs) == 1
     ]
+    entities += [Ec2StreamStatusSensor(data, slug) for slug in slugs]
+    entities.append(Ec2GatewayStatusSensor(data, entry.title))
     entities.append(
         Ec2GatewayKeySensor(data, entry.title, str(entry.data[CONF_GATEWAY_DID]))
     )
     async_add_entities(entities)
+
+
+def _gateway_device_info(data: Ec2RuntimeData, title: str) -> DeviceInfo:
+    return DeviceInfo(
+        identifiers={(DOMAIN, data.gateway_id)},
+        name=f"{title} gateway",
+        manufacturer="IMILAB / Xiaomi",
+        model="EC2 gateway",
+        model_id=GATEWAY_MODEL,
+    )
+
+
+class Ec2StreamStatusSensor(CoordinatorEntity[Ec2Coordinator], SensorEntity):
+    """How the last attempt to open the camera ended.
+
+    Unknown until somebody opens it: finding out any other way would wake it.
+    """
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "stream_status"
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = STATES
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, data: Ec2RuntimeData, slug: str) -> None:
+        super().__init__(data.coordinator)
+        self._data = data
+        self._slug = slug
+        self._attr_unique_id = f"{slug}_stream_status"
+
+    @property
+    def device_info(self) -> DeviceInfo:
+        return camera_device_info(
+            self._data, self._slug, self.coordinator.data.get(self._slug)
+        )
+
+    @property
+    def native_value(self) -> str | None:
+        return self.coordinator.stream_attributes(self._slug)["status"]
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        attributes = self.coordinator.stream_attributes(self._slug)
+        del attributes["status"]
+        return attributes
+
+
+class Ec2GatewayStatusSensor(CoordinatorEntity[Ec2Coordinator], SensorEntity):
+    """Whether the gateway answers, on the LAN or at least through the cloud."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "gateway_status"
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = GATEWAY_STATES
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, data: Ec2RuntimeData, title: str) -> None:
+        super().__init__(data.coordinator)
+        self._attr_unique_id = f"{data.gateway_id}_status"
+        self._attr_device_info = _gateway_device_info(data, title)
+
+    @property
+    def native_value(self) -> str | None:
+        return self.coordinator.gateway_state
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {
+            "diagnosis": self.coordinator.diagnosis,
+            "cloud_error": self.coordinator.cloud_error,
+        }
 
 
 class Ec2GatewayKeySensor(SensorEntity):
@@ -120,13 +194,7 @@ class Ec2GatewayKeySensor(SensorEntity):
         self._data = data
         self._did = did
         self._attr_unique_id = f"{data.gateway_id}_p2p_key_since"
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, data.gateway_id)},
-            name=f"{title} gateway",
-            manufacturer="IMILAB / Xiaomi",
-            model="EC2 gateway",
-            model_id=GATEWAY_MODEL,
-        )
+        self._attr_device_info = _gateway_device_info(data, title)
 
     async def async_added_to_hass(self) -> None:
         @callback

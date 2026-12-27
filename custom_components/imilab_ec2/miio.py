@@ -94,6 +94,26 @@ def _as_int(value: Any) -> int | None:
         return None
 
 
+def ping(host: str, tries: int = 3, timeout: float = 2.0) -> int | None:
+    """The device id answering miio at `host`, or None if nothing does.
+
+    Only the unencrypted handshake, so it works without a token and tells
+    whether the gateway is there at all. It does not reach the camera.
+    Blocking; call from an executor.
+    """
+    for _ in range(tries):
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+                sock.settimeout(timeout)
+                sock.sendto(b"\x21\x31\x00\x20" + b"\xff" * 28, (host, MIIO_PORT))
+                data, _ = sock.recvfrom(4096)
+        except OSError:
+            continue
+        if len(data) >= 16:
+            return struct.unpack(">I", data[8:12])[0]
+    return None
+
+
 class MiioGateway:
     """Blocking miio client. Call from an executor, never from the event loop."""
 
