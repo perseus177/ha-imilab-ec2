@@ -45,6 +45,7 @@ class Reason(StrEnum):
 OK = "ok"
 STATES = [OK, *(reason.value for reason in Reason)]
 
+
 class _Text(NamedTuple):
     problem: str
     advice: str
