@@ -124,6 +124,12 @@ _OPENED = re.compile(
     r"xiaomi: opened did=(?P<did>\S*) mac=(?P<mac>\S*) after=(?P<after>[\d.]+)s "
     rf"wakeup=(?P<wakeup>{_QUOTED}) messages=(?P<messages>{_QUOTED})"
 )
+# Written when the answer to the wake-up call comes, which can be after the
+# camera is up.
+_WAKEUP = re.compile(
+    r"xiaomi: wakeup did=(?P<did>\S*) mac=(?P<mac>\S*) after=(?P<after>[\d.]+)s "
+    rf"answer=(?P<answer>{_QUOTED})"
+)
 # go2rtc's own line about a stream that was running. It quotes the error only
 # when it has to.
 _LOST = re.compile(
@@ -144,7 +150,7 @@ _NETWORK = re.compile(
 class StreamEvent:
     """One thing go2rtc said about one camera."""
 
-    kind: str  # "opened", "failed", "lost" or "stopped"
+    kind: str  # "opened", "failed", "lost", "stopped" or "wakeup"
     mac: str
     reason: Reason | None = None
     error: str = ""
@@ -217,6 +223,13 @@ def parse(line: str) -> StreamEvent | None:
             wakeup=_unquote(match["wakeup"]),
             messages=_unquote(match["messages"]),
         )
+    if match := _WAKEUP.search(line):
+        return StreamEvent(
+            kind="wakeup",
+            mac=match["mac"].lower(),
+            after=float(match["after"]),
+            wakeup=_unquote(match["answer"]),
+        )
     if match := _STOPPED.search(line):
         return StreamEvent(kind="stopped", mac=match["mac"].lower())
     if match := _LOST.search(line):
@@ -261,13 +274,18 @@ class StreamHealth:
         failures, self.failures = self.failures, 0
         self.state = OK
         self.error = self.gateway = ""
-        self.wakeup = event.wakeup
+        self.woken(event)
         self.messages = event.messages
         self.opened_at = now
         self.stopped_at = None
         self.wake_seconds = event.after
         self._warned = self._warned_at = None
         return failures
+
+    def woken(self, event: StreamEvent) -> None:
+        """Note the answer to the wake-up call, if the event has one."""
+        if event.wakeup:
+            self.wakeup = event.wakeup
 
     def stopped(self, now: datetime) -> float | None:
         """Note the end of a stream; returns how many seconds it ran."""
@@ -283,7 +301,7 @@ class StreamHealth:
         self.state = reason.value
         self.error = event.error
         self.gateway = gateway
-        self.wakeup = event.wakeup
+        self.woken(event)
         self.messages = event.messages
         self.failed_at = now
         self.failures += 1

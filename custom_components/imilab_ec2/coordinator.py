@@ -370,6 +370,10 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
         health = self.streams.setdefault(slug, StreamHealth())
         name = self.name_for(slug)
         now = dt_util.utcnow()
+        if event.kind == "wakeup":
+            health.woken(event)
+            self.async_update_listeners()
+            return
         if event.kind == "opened":
             failures = health.opened(event, now)
             _LOGGER.info(
