@@ -431,21 +431,17 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
 
     def _camera_text(self, slug: str) -> str:
         camera = self.data[slug]
-        parts = [
-            # An old value on purpose: a flat camera reports no new one.
-            f"battery {camera.battery} % when it last reported"
-            if camera.battery is not None
-            else "battery unknown"
-        ]
+        parts = ["battery unknown"]
+        if camera.battery is not None:
+            # An old value, possibly: a flat camera reports no new one.
+            parts = [f"battery {camera.battery} % when it last reported"]
         # The event history belongs to the gateway, not to one of its cameras.
         if len(self.data) == 1 and self.last_motion:
             parts.append(f"last motion {_local(self.last_motion)}")
-        opened = _local(self.streams[slug].opened_at)
-        parts.append(
-            f"last video {opened}"
-            if opened
-            else "no video since Home Assistant started"
-        )
+        if opened := _local(self.streams[slug].opened_at):
+            parts.append(f"last video {opened}")
+        else:
+            parts.append("no video since Home Assistant started")
         return ", ".join(parts)
 
     def stream_attributes(self, slug: str) -> dict[str, Any]:

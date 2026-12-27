@@ -480,13 +480,14 @@ class Go2rtcManager:
                 _LOGGER.warning("go2rtc: Xiaomi cloud refused the account: %s", line)
                 if self.on_auth_failure is not None:
                     self._hass.async_create_task(self.on_auth_failure())
-            elif event is not None or is_viewer_echo(line):
+            elif (
                 # The coordinator puts a stream failure into words, once, with
                 # the state of the gateway and of the camera.
-                _LOGGER.debug("go2rtc: %s", line)
-            elif any(reason in line for reason in _CLIENT_GONE):
-                _LOGGER.debug("go2rtc: %s", line)
-            elif " DBG " in line and "codecs not matched" not in line:
+                event is not None
+                or is_viewer_echo(line)
+                or any(reason in line for reason in _CLIENT_GONE)
+                or (" DBG " in line and "codecs not matched" not in line)
+            ):
                 _LOGGER.debug("go2rtc: %s", line)
             elif " ERR " in line or " WRN " in line or "error" in line:
                 _LOGGER.warning("go2rtc: %s", line)

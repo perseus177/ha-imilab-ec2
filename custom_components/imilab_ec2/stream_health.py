@@ -15,6 +15,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import StrEnum
+from typing import NamedTuple
 
 # The same failure is written to the log again only after this long. A viewer
 # left open retries every few seconds, and that must not fill the log.
@@ -44,67 +45,72 @@ class Reason(StrEnum):
 OK = "ok"
 STATES = [OK, *(reason.value for reason in Reason)]
 
+class _Text(NamedTuple):
+    problem: str
+    advice: str
+
+
 # What went wrong, and what to do about it. The log puts the state of the
 # gateway and of the camera between the two.
-_TEXT: dict[Reason, tuple[str, str]] = {
-    Reason.CLOUD_UNREACHABLE: (
+_TEXT: dict[Reason, _Text] = {
+    Reason.CLOUD_UNREACHABLE: _Text(
         "the Xiaomi cloud could not be reached",
         "Every connection needs credentials from the cloud. Check the internet "
         "connection and try again",
     ),
-    Reason.CLOUD_LOGIN: (
+    Reason.CLOUD_LOGIN: _Text(
         "the Xiaomi cloud refused the account",
         "Sign in again if Home Assistant asks for it",
     ),
-    Reason.CLOUD_REFUSED: (
+    Reason.CLOUD_REFUSED: _Text(
         "the Xiaomi cloud refused the request",
         "Check that the account owns the gateway and that the region is right",
     ),
-    Reason.PASSCODE_NEEDED: (
+    Reason.PASSCODE_NEEDED: _Text(
         "the Xiaomi cloud issued no credentials, most likely because the camera "
         "is protected in the Mi Home app",
         "Enter the passcode under Reconfigure on the integration entry, or turn "
         "off the passcode or fingerprint protection of the camera in Mi Home",
     ),
-    Reason.PASSCODE_REFUSED: (
+    Reason.PASSCODE_REFUSED: _Text(
         "the Xiaomi cloud issued no credentials although a passcode was sent",
         "Check the passcode under Reconfigure on the integration entry",
     ),
-    Reason.NO_CREDENTIALS: (
+    Reason.NO_CREDENTIALS: _Text(
         "the Xiaomi cloud issued no credentials for the gateway",
         "Check that the camera works in the Mi Home app with the same account",
     ),
-    Reason.GATEWAY_OFFLINE: (
+    Reason.GATEWAY_OFFLINE: _Text(
         "the gateway is not reachable",
         "Check that the gateway has power and Wi-Fi and that its address has not "
         "changed",
     ),
-    Reason.GATEWAY_NO_P2P: (
+    Reason.GATEWAY_NO_P2P: _Text(
         "the gateway did not answer the video connection",
         "Unplug the gateway for a minute and try again",
     ),
-    Reason.GATEWAY_LOGIN: (
+    Reason.GATEWAY_LOGIN: _Text(
         "the gateway did not accept the login",
         "Try again; if it keeps happening, unplug the gateway for a minute",
     ),
-    Reason.GATEWAY_SILENT: (
+    Reason.GATEWAY_SILENT: _Text(
         "the gateway accepted the connection and then stopped answering",
         "Unplug the gateway for a minute and try again",
     ),
-    Reason.CAMERA_NO_VIDEO: (
+    Reason.CAMERA_NO_VIDEO: _Text(
         "the gateway accepted the connection, but the camera sent no video",
         "The camera is most likely off, discharged or out of range of the gateway",
     ),
-    Reason.CAMERA_BAD_VIDEO: (
+    Reason.CAMERA_BAD_VIDEO: _Text(
         "the camera sent data, but no usable picture",
         "Try again; the signal between the camera and the gateway may be weak",
     ),
-    Reason.CONNECTION_LOST: (
+    Reason.CONNECTION_LOST: _Text(
         "the video stopped while somebody was watching",
         "The gateway serves one viewer at a time, so Mi Home may have taken over; "
         "otherwise the camera went off or lost its signal",
     ),
-    Reason.OTHER: ("the stream failed", "The error below is all that is known"),
+    Reason.OTHER: _Text("the stream failed", "The error below is all that is known"),
 }
 
 _FAILED = re.compile(
