@@ -43,10 +43,12 @@ from homeassistant.util import dt as dt_util
 
 from .const import (
     DEFAULT_API_LISTEN,
+    DEFAULT_MAX_VIEWING,
     DEFAULT_RTSP_LISTEN,
     DEFAULT_WEBRTC_LISTEN,
     DOMAIN,
     GATEWAY_MODEL,
+    LINGER_SECONDS,
     QUALITY_LABELS,
     STREAM_QUALITIES,
 )
@@ -56,7 +58,7 @@ _LOGGER = logging.getLogger(__name__)
 
 # Our own release, not AlexxIT's. Pinned on purpose.
 RELEASE_REPO = "perseus177/ha-imilab-ec2"
-BINARY_VERSION = "1.9.14-ec2.9"
+BINARY_VERSION = "1.9.14-ec2.10"
 DOWNLOAD_TIMEOUT = 300
 # go2rtc output kept in memory for the diagnostics download and for the
 # post-mortem logged when the process dies.
@@ -226,6 +228,8 @@ class Go2rtcManager:
         self.api_listen = DEFAULT_API_LISTEN
         self.rtsp_listen = DEFAULT_RTSP_LISTEN
         self.webrtc_listen = DEFAULT_WEBRTC_LISTEN
+        # Minutes one stream may run, 0 for no limit.
+        self.max_viewing = DEFAULT_MAX_VIEWING
         self.output: deque[str] = deque(maxlen=OUTPUT_LINES)
         self.restarts = 0
         self.last_exit_code: int | None = None
@@ -236,11 +240,12 @@ class Go2rtcManager:
         # the cameras survive without internet.
         self.p2p: dict[str, dict[str, Any]] = {}
         self._reuse_pending: set[str] = set()
-        # Accounts and passcodes in the config as last written, and as the
-        # running process read them at start. go2rtc takes both only from its
-        # config at start, so a change needs a restart; streams it takes live.
-        self._config_access: tuple[set[str], dict[str, str]] = (set(), {})
-        self._running_access: tuple[set[str], dict[str, str]] = (set(), {})
+        # Accounts, passcodes and the time limit in the config as last written,
+        # and as the running process read them at start. go2rtc takes them only
+        # from its config at start, so a change needs a restart; streams it
+        # takes live.
+        self._config_access: tuple[set[str], dict[str, str], int] = (set(), {}, 0)
+        self._running_access: tuple[set[str], dict[str, str], int] = (set(), {}, 0)
 
     @property
     def pid(self) -> int | None:
@@ -350,7 +355,7 @@ class Go2rtcManager:
         passcodes: dict[str, str],
     ) -> None:
         """Render go2rtc.yaml from the entries we manage."""
-        self._config_access = (set(accounts), dict(passcodes))
+        self._config_access = (set(accounts), dict(passcodes), self.max_viewing)
         config = {
             "api": {"listen": self.api_listen},
             "rtsp": {"listen": self.rtsp_listen},
@@ -373,6 +378,11 @@ class Go2rtcManager:
             # By gateway did. Not in the stream URLs: go2rtc logs those and
             # lists them in its API.
             "xiaomi_passcode": passcodes,
+            # In seconds. Only the cameras that run on a battery obey these.
+            "xiaomi_battery": {
+                "linger": LINGER_SECONDS,
+                "max": self.max_viewing * 60,
+            },
             "streams": {spec.name: spec.url for spec in streams},
         }
         await self._hass.async_add_executor_job(self._dump_config, config)
@@ -435,7 +445,7 @@ class Go2rtcManager:
         if self.pid is None:
             return  # async_start will read the file
         if self._config_access != self._running_access:
-            _LOGGER.info("go2rtc restarting to pick up a new account or passcode")
+            _LOGGER.info("go2rtc restarting to pick up a changed account or limit")
             await self.async_stop()
             await self.async_start()
             return
@@ -523,6 +533,7 @@ class Go2rtcManager:
                     error=redact(event.error)[:EVENT_TEXT_LENGTH],
                     wakeup=redact(event.wakeup)[:EVENT_TEXT_LENGTH],
                     messages=redact(event.messages)[:EVENT_TEXT_LENGTH],
+                    steps=event.steps[:EVENT_TEXT_LENGTH],
                 )
                 async_dispatcher_send(self._hass, SIGNAL_STREAM, event)
             line = redact(raw_line)
@@ -614,6 +625,21 @@ class Go2rtcManager:
             state["cached_connections"] += 1
         self.p2p[did] = state
         async_dispatcher_send(self._hass, SIGNAL_P2P, did)
+
+    async def async_stop_camera(self, mac: str) -> int:
+        """End every stream of a camera; returns how many were running."""
+        port = self.api_listen.rsplit(":", 1)[-1]
+        url = f"http://127.0.0.1:{port}/api/xiaomi/stop"
+        try:
+            async with async_get_clientsession(self._hass).post(
+                url, params={"mac": mac}, timeout=aiohttp.ClientTimeout(total=20)
+            ) as response:
+                if response.status != 200:
+                    raise Go2rtcError(f"go2rtc API: HTTP {response.status}")
+                reply = await response.json(content_type=None)
+        except (aiohttp.ClientError, TimeoutError, ValueError) as err:
+            raise Go2rtcError(f"go2rtc API: {err}") from err
+        return int(reply.get("stopped", 0)) if isinstance(reply, dict) else 0
 
     async def async_stop(self) -> None:
         """Stop go2rtc and its supervisor."""

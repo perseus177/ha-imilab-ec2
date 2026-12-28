@@ -22,8 +22,9 @@ from __future__ import annotations
 
 import logging
 import time
+from collections import Counter
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -38,11 +39,13 @@ from .const import (
     EVENT_INTERVAL,
     EVENT_LOOKBACK_DAYS,
     PING_INTERVAL,
+    SILENT_HOURS,
     STALE_GRACE,
     STATE_INTERVAL,
     STATE_RETRY_INTERVAL,
 )
 from .go2rtc_manager import Go2rtcManager
+from .journal import Journal
 from .miio import CameraInfo, MiioError, MiioGateway, ping, unreachable
 from .stream_health import (
     Reason,
@@ -61,6 +64,11 @@ GATEWAY_ONLINE = "online"
 GATEWAY_CLOUD_ONLY = "cloud_only"
 GATEWAY_OFFLINE = "offline"
 GATEWAY_STATES = [GATEWAY_ONLINE, GATEWAY_CLOUD_ONLY, GATEWAY_OFFLINE]
+# The uptime is read some time after it was measured; a start time that moved by
+# more than this means that the gateway has restarted.
+BOOT_JITTER = timedelta(minutes=5)
+# How long the motion history is kept for another diagnostics download.
+HISTORY_TTL = 600
 
 
 def _local(moment: datetime | None) -> str | None:
@@ -189,6 +197,12 @@ class CloudSource:
             lambda cloud: cloud.async_last_event(self.country, self.did, since)
         )
 
+    async def async_motion_times(self) -> list[int]:
+        since = int(time.time()) - EVENT_LOOKBACK_DAYS * 86400
+        return await self._async_call(
+            lambda cloud: cloud.async_motion_times(self.country, self.did, since)
+        )
+
     async def async_p2p_probe(self) -> dict[str, Any]:
         return await self._async_call(
             lambda cloud: cloud.async_p2p_probe(self.country, self.did, self._passcode)
@@ -208,6 +222,7 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
         cloud: CloudSource | None = None,
         gateway_name: str = "EC2",
         config_entry: ConfigEntry | None = None,
+        journal: Journal | None = None,
     ) -> None:
         super().__init__(
             hass,
@@ -252,6 +267,11 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
         # What became of the streams, per camera slug.
         self.streams: dict[str, StreamHealth] = {}
         self._low_battery: set[str] = set()
+        self.journal = journal or Journal()
+        self._silent: set[str] = set()
+        # Uptime and wifi signal of the gateway, as it reports them.
+        self.gateway_info: dict[str, int] = {}
+        self._motion_history: tuple[float, dict[str, Any]] | None = None
 
     @property
     def live(self) -> bool:
@@ -269,7 +289,87 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
             cameras = self.data
         if self._cloud is not None:
             await self._async_last_motion()
+        self._check_silence(cameras)
         return cameras
+
+    def _note(self, text: str) -> None:
+        """Worth knowing later: into the log, and into the diary."""
+        _LOGGER.info(text)
+        self.journal.add(text)
+
+    # -- signs of life --------------------------------------------------------
+
+    def _heard(self, slug: str, moment: datetime) -> None:
+        """The camera did something at this moment, so it was alive."""
+        before = self.journal.heard.get(slug)
+        if before is None or moment > before:
+            self.journal.heard[slug] = moment
+            self.journal.save()
+
+    def last_heard(self, slug: str, cameras: int | None = None) -> datetime | None:
+        """When the camera last showed a sign of life of its own.
+
+        The gateway does not say when it last heard from a camera; it goes on
+        reporting the last battery level it got. So this is the latest of what
+        only a living camera causes: video, motion, a value that changed.
+        """
+        moments = [self.journal.heard.get(slug)]
+        # The event history belongs to the gateway, not to one of its cameras.
+        if (len(self.data or {}) if cameras is None else cameras) == 1:
+            moments.append(self.last_motion)
+        return max((moment for moment in moments if moment), default=None)
+
+    def is_silent(self, slug: str) -> bool:
+        heard = self.last_heard(slug)
+        return heard is not None and dt_util.utcnow() - heard > timedelta(
+            hours=SILENT_HOURS
+        )
+
+    def _check_silence(self, cameras: dict[str, CameraInfo]) -> None:
+        """Warn once about a camera nobody has heard from."""
+        for slug, camera in cameras.items():
+            heard = self.last_heard(slug, len(cameras))
+            if heard is None or self.gateway_state == GATEWAY_OFFLINE:
+                continue
+            silence = dt_util.utcnow() - heard
+            if silence <= timedelta(hours=SILENT_HOURS):
+                if slug in self._silent:
+                    self._silent.discard(slug)
+                    self._note(f"{self.name_for(slug)}: heard from again")
+            elif slug not in self._silent:
+                self._silent.add(slug)
+                text = (
+                    f"{self.name_for(slug)}: not heard from since {_local(heard)}. It "
+                    "is off, discharged or without a connection to the gateway; the "
+                    f"battery level ({camera.battery} %) is the last one it reported"
+                )
+                _LOGGER.warning(text)
+                self.journal.add(text)
+
+    async def async_motion_history(self) -> dict[str, Any] | None:
+        """For the diagnostics: on which days the camera was there at all."""
+        if self._cloud is None:
+            return None
+        if self._motion_history is not None:
+            read_at, history = self._motion_history
+            if time.monotonic() - read_at < HISTORY_TTL:
+                return history
+        try:
+            times = await self._cloud.async_motion_times()
+        except (XiaomiCloudError, ValueError) as err:
+            return {"error": str(err)}
+        moments = [
+            dt_util.as_local(datetime.fromtimestamp(stamp, tz=UTC))
+            for stamp in times or []
+        ]
+        history = {
+            "days_back": EVENT_LOOKBACK_DAYS,
+            "events": len(moments),
+            "per_day": dict(Counter(f"{moment:%Y-%m-%d}" for moment in moments)),
+            "latest": [f"{moment:%Y-%m-%d %H:%M:%S}" for moment in moments[:50]],
+        }
+        self._motion_history = (time.monotonic(), history)
+        return history
 
     async def _async_read_state(self) -> dict[str, CameraInfo]:
         """Ask the gateway for its cameras, on the LAN or through the cloud."""
@@ -316,29 +416,37 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
                 slug: found.get(slug, camera) for slug, camera in self._fallback.items()
             }
         self.names = camera_names(list(found.values()), self.gateway_name)
-        self._log_batteries(found)
+        self._log_changes(found)
         return found
 
     def _set_gateway_state(self, state: str) -> None:
         if state != self.gateway_state:
-            _LOGGER.info(
-                "%s gateway: %s (was %s)", self.gateway_name, state, self.gateway_state
+            self._note(
+                f"{self.gateway_name} gateway: {state} (was {self.gateway_state})"
             )
         self.gateway_state = state
 
-    def _log_batteries(self, cameras: dict[str, CameraInfo]) -> None:
-        """Follow each camera's battery in the log; warn once when it is low."""
+    def _log_changes(self, cameras: dict[str, CameraInfo]) -> None:
+        """Note every value that changed; warn once when a battery is low.
+
+        Only two real readings are compared; a change between them can only come
+        from the camera, so it is a sign of life as well.
+        """
         for slug, camera in cameras.items():
+            before = (self.data or {}).get(slug)
+            changes = []
+            if before is not None and None not in (before.battery, camera.battery):
+                old = asdict(before)
+                changes = [
+                    f"{key} {old[key]} -> {new}"
+                    for key, new in asdict(camera).items()
+                    if key not in ("mac", "name") and old[key] != new
+                ]
+            if changes:
+                self._note(f"{self.name_for(slug)}: {', '.join(changes)}")
+                self._heard(slug, dt_util.utcnow())
             if camera.battery is None:
                 continue
-            before = (self.data or {}).get(slug)
-            if before is not None and before.battery != camera.battery:
-                _LOGGER.info(
-                    "%s: battery %s %% (was %s %%)",
-                    self.name_for(slug),
-                    camera.battery,
-                    before.battery,
-                )
             if camera.battery > BATTERY_LOW:
                 self._low_battery.discard(slug)
             elif slug not in self._low_battery:
@@ -374,29 +482,38 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
             health.woken(event)
             self.async_update_listeners()
             return
+        if event.kind == "limit":
+            health.paused_until = now + timedelta(minutes=1)
+            self._note(
+                f"{name}: stream ended, it reached the limit of "
+                f"{(event.after or 0) / 60:.0f} min"
+            )
+            self.async_update_listeners()
+            return
         if event.kind == "pause":
             health.paused_until = now + timedelta(seconds=event.after or 0)
-            _LOGGER.info(
-                "%s: no video several times in a row, leaving the camera alone "
-                "for %.0f s",
-                name,
-                event.after or 0,
+            self._note(
+                f"{name}: no video several times in a row, leaving the camera "
+                f"alone for {event.after or 0:.0f} s"
             )
             self.async_update_listeners()
             return
         if event.kind == "opened":
             failures = health.opened(event, now)
-            _LOGGER.info(
-                "%s: video started after %.0f s%s",
-                name,
-                event.after or 0,
-                f", {failures} failed attempt(s) before" if failures else "",
+            self._note(
+                f"{name}: video started after {event.after or 0:.1f} s ({event.steps})"
+                + (f", {failures} failed attempt(s) before" if failures else "")
             )
+            self._heard(slug, now)
+            # The gateway has just talked to the camera, see what it knows now.
+            self._state_check_at = 0.0
             self.async_update_listeners()
             return
 
         if (seconds := health.stopped(now)) is not None:
-            _LOGGER.info("%s: video stopped after %.0f s", name, seconds)
+            self._note(f"{name}: video stopped after {seconds:.0f} s")
+            self._heard(slug, now)
+            self._state_check_at = 0.0
             self.async_update_listeners()
         if event.reason is not None:
             self.hass.async_create_task(
@@ -428,6 +545,9 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
             gateway=gateway,
             camera=self._camera_text(slug),
         )
+        self.journal.add(
+            f"{self.name_for(slug)}: {reason.value}, gateway {gateway}: {event.error}"
+        )
         if health.failed(event, reason, gateway, noted_at):
             _LOGGER.warning(message)
         else:
@@ -448,6 +568,8 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
         if camera.battery is not None:
             # An old value, possibly: a flat camera reports no new one.
             parts = [f"battery {camera.battery} % when it last reported"]
+        if heard := _local(self.last_heard(slug)):
+            parts.append(f"last sign of life {heard}")
         # The event history belongs to the gateway, not to one of its cameras.
         if len(self.data) == 1 and self.last_motion:
             parts.append(f"last motion {_local(self.last_motion)}")
@@ -469,6 +591,7 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
             "error": health.error or None,
             "wake_up_call": health.wakeup or None,
             "gateway_messages": health.messages or None,
+            "steps": health.steps or None,
             "failed_attempts": health.failures,
             "next_attempt_after": _local(health.paused_until),
             "last_failure": _local(health.failed_at),
@@ -511,7 +634,29 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
         self._warned_local = False
         self.last_error = self.diagnosis = None
         self.source = "local"
+        await self._async_gateway_info()
         return cameras
+
+    async def _async_gateway_info(self) -> None:
+        """Read the gateway's uptime and signal; note it when it restarted."""
+        assert self._gateway is not None
+        try:
+            info = await self.hass.async_add_executor_job(self._gateway.info)
+            uptime = int(info["life"])
+        except (MiioError, KeyError, TypeError, ValueError) as err:
+            _LOGGER.debug("No usable miIO.info: %s", err)
+            return
+        self.gateway_info = {"uptime_hours": uptime // 3600}
+        access_point = info.get("ap")
+        if isinstance(access_point, dict) and "rssi" in access_point:
+            self.gateway_info["wifi_rssi"] = access_point["rssi"]
+
+        boot = dt_util.utcnow() - timedelta(seconds=uptime)
+        before = self.journal.gateway_boot
+        if before is not None and boot - before > BOOT_JITTER:
+            self._note(f"{self.gateway_name} gateway: restarted at {_local(boot)}")
+        self.journal.gateway_boot = boot
+        self.journal.save()
 
     async def _async_cloud_list(self) -> list[CameraInfo] | None:
         if self._cloud is None:

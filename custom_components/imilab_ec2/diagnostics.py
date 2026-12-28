@@ -61,6 +61,7 @@ async def async_get_config_entry_diagnostics(
         "live": coordinator.live,
         "last_update_success": coordinator.last_update_success,
         "state": coordinator.gateway_state,
+        **coordinator.gateway_info,
         "last_error": coordinator.last_error,
         "diagnosis": coordinator.diagnosis,
         "source": coordinator.source,
@@ -75,9 +76,16 @@ async def async_get_config_entry_diagnostics(
     data["streams"] = {
         slug: coordinator.stream_attributes(slug) for slug in coordinator.data or {}
     }
+    data["journal"] = list(coordinator.journal.lines)
+    data["signs_of_life"] = {
+        slug: heard.isoformat() if (heard := coordinator.last_heard(slug)) else None
+        for slug in coordinator.data or {}
+    }
+    data["motion_history"] = await coordinator.async_motion_history()
     data["go2rtc"] = {
         "pid": manager.pid,
         "restarts": manager.restarts,
+        "max_viewing": manager.max_viewing,
         "last_exit_code": manager.last_exit_code,
         "api_listen": manager.api_listen,
         "rtsp_listen": manager.rtsp_listen,

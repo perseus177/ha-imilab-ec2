@@ -1,0 +1,67 @@
+"""A diary of one gateway and its cameras, kept across restarts.
+
+The cameras fail over days, not minutes: one goes quiet, its battery level stays
+where it was, and weeks later nobody can tell when that happened. The Home
+Assistant log is gone by then. This keeps the few lines that answer it, and goes
+into the diagnostics.
+"""
+
+from __future__ import annotations
+
+from collections import deque
+from datetime import datetime
+from typing import Any
+
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
+
+from .const import DOMAIN
+
+STORE_VERSION = 1
+SAVE_DELAY = 30
+LINES = 400
+
+
+def journal_store(hass: HomeAssistant, entry_id: str) -> Store[dict[str, Any]]:
+    return Store(hass, STORE_VERSION, f"{DOMAIN}.journal_{entry_id}")
+
+
+class Journal:
+    """The lines, and the two moments that have to survive a restart."""
+
+    def __init__(self, store: Store[dict[str, Any]] | None = None) -> None:
+        self._store = store
+        self.lines: deque[str] = deque(maxlen=LINES)
+        # When each camera was last known to be alive, per slug.
+        self.heard: dict[str, datetime] = {}
+        # When the gateway started, as far as its uptime says.
+        self.gateway_boot: datetime | None = None
+
+    async def async_load(self) -> None:
+        data = await self._store.async_load() if self._store else None
+        if not isinstance(data, dict):
+            return
+        self.lines.extend(data.get("lines", []))
+        for slug, moment in data.get("heard", {}).items():
+            if (parsed := dt_util.parse_datetime(moment)) is not None:
+                self.heard[slug] = parsed
+        if boot := data.get("gateway_boot"):
+            self.gateway_boot = dt_util.parse_datetime(boot)
+
+    def add(self, text: str) -> None:
+        self.lines.append(f"{dt_util.now():%Y-%m-%d %H:%M:%S} {text}")
+        self.save()
+
+    def save(self) -> None:
+        if self._store is not None:
+            self._store.async_delay_save(self._data, SAVE_DELAY)
+
+    def _data(self) -> dict[str, Any]:
+        return {
+            "lines": list(self.lines),
+            "heard": {slug: moment.isoformat() for slug, moment in self.heard.items()},
+            "gateway_boot": self.gateway_boot.isoformat()
+            if self.gateway_boot
+            else None,
+        }

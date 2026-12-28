@@ -38,6 +38,14 @@ CONF_RTSP_LISTEN: Final = "rtsp_listen"
 CONF_API_LISTEN: Final = "api_listen"
 CONF_WEBRTC_LISTEN: Final = "webrtc_listen"
 CONF_WRITE_M3U: Final = "write_m3u"
+# How many minutes one stream may run; 0 is no limit. A viewer that never hangs
+# up -- a phone that was locked a moment too early -- kept a camera streaming
+# for 74 minutes, and that is what flattens these batteries.
+CONF_MAX_VIEWING: Final = "max_viewing"
+DEFAULT_MAX_VIEWING: Final = 5
+# Seconds a camera keeps running after its last viewer. Kodi opens every stream
+# twice in a row, and this lets the second one join the first.
+LINGER_SECONDS: Final = 10
 
 # RTSP MUST stay reachable from the LAN: external players (Kodi via IPTV Simple)
 # pull the streams straight off this port. Binding it to localhost silently
@@ -72,6 +80,9 @@ STATE_RETRY_INTERVAL: Final = 300
 STALE_GRACE: Final = 7200
 # A battery at or below this many percent is worth a warning in the log.
 BATTERY_LOW: Final = 15
+# A camera nobody has heard from for this many hours is worth a warning: its
+# battery level stays at the last value however flat it is by now.
+SILENT_HOURS: Final = 48
 # How long a sign of life from the gateway stays valid. A viewer left open on a
 # dead camera fails again every few seconds; the gateway is not asked each time.
 PING_INTERVAL: Final = 60

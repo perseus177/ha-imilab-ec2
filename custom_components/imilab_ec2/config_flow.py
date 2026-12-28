@@ -60,6 +60,7 @@ from .const import (
     CONF_GATEWAY_DID,
     CONF_GATEWAY_HOST,
     CONF_GATEWAY_TOKEN,
+    CONF_MAX_VIEWING,
     CONF_PASS_TOKEN,
     CONF_PASSCODE,
     CONF_PASSWORD,
@@ -68,6 +69,7 @@ from .const import (
     CONF_USERNAME,
     CONF_WEBRTC_LISTEN,
     DEFAULT_API_LISTEN,
+    DEFAULT_MAX_VIEWING,
     DEFAULT_RTSP_LISTEN,
     DEFAULT_WEBRTC_LISTEN,
     DOMAIN,
@@ -772,9 +774,9 @@ def _port_of(listen: str) -> int | None:
 
 
 class Ec2OptionsFlow(OptionsFlow):
-    """Ports for the bundled go2rtc.
+    """The time limit for one viewing, and ports for the bundled go2rtc.
 
-    Needed whenever another go2rtc already runs on the host -- the go2rtc
+    The ports are needed whenever another go2rtc already runs on the host -- the go2rtc
     add-on, Frigate, WebRTC Camera -- because two cannot share a port, and the
     one that loses serves nothing.
     """
@@ -783,21 +785,26 @@ class Ec2OptionsFlow(OptionsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         errors: dict[str, str] = {}
-        current = {
+        listens = (CONF_RTSP_LISTEN, CONF_API_LISTEN, CONF_WEBRTC_LISTEN)
+        current: dict[str, Any] = {
+            CONF_MAX_VIEWING: DEFAULT_MAX_VIEWING,
             CONF_RTSP_LISTEN: DEFAULT_RTSP_LISTEN,
             CONF_API_LISTEN: DEFAULT_API_LISTEN,
             CONF_WEBRTC_LISTEN: DEFAULT_WEBRTC_LISTEN,
             **self.config_entry.options,
         }
         if user_input is not None:
-            ports = [_port_of(user_input[key]) for key in current]
+            ports = [_port_of(user_input[key]) for key in listens]
             if None in ports:
                 errors["base"] = "invalid_listen"
             elif len(set(ports)) != len(ports):
                 errors["base"] = "duplicate_port"
             else:
                 return self.async_create_entry(
-                    data={key: user_input[key].strip() for key in current}
+                    data={
+                        CONF_MAX_VIEWING: user_input[CONF_MAX_VIEWING],
+                        **{key: user_input[key].strip() for key in listens},
+                    }
                 )
             current.update(user_input)
 
@@ -805,8 +812,13 @@ class Ec2OptionsFlow(OptionsFlow):
             step_id="init",
             data_schema=vol.Schema(
                 {
-                    vol.Required(key, default=current[key]): cv.string
-                    for key in (CONF_RTSP_LISTEN, CONF_API_LISTEN, CONF_WEBRTC_LISTEN)
+                    vol.Required(
+                        CONF_MAX_VIEWING, default=current[CONF_MAX_VIEWING]
+                    ): vol.All(vol.Coerce(int), vol.Range(min=0, max=1440)),
+                    **{
+                        vol.Required(key, default=current[key]): cv.string
+                        for key in listens
+                    },
                 }
             ),
             errors=errors,

@@ -23,12 +23,14 @@ from .const import (
     CONF_GATEWAY_DID,
     CONF_GATEWAY_HOST,
     CONF_GATEWAY_TOKEN,
+    CONF_MAX_VIEWING,
     CONF_PASS_TOKEN,
     CONF_PASSCODE,
     CONF_RTSP_LISTEN,
     CONF_USER_ID,
     CONF_WEBRTC_LISTEN,
     DEFAULT_API_LISTEN,
+    DEFAULT_MAX_VIEWING,
     DEFAULT_RTSP_LISTEN,
     DEFAULT_WEBRTC_LISTEN,
     DOMAIN,
@@ -42,12 +44,13 @@ from .go2rtc_manager import (
     Go2rtcManager,
     build_streams,
 )
+from .journal import Journal, journal_store
 from .miio import MiioError, MiioGateway
 from .xiaomi_cloud import XiaomiCloud
 
 _LOGGER = logging.getLogger(__name__)
 
-PLATFORMS = [Platform.CAMERA, Platform.SENSOR]
+PLATFORMS = [Platform.BUTTON, Platform.CAMERA, Platform.SENSOR]
 
 type Ec2ConfigEntry = ConfigEntry[Ec2RuntimeData]
 
@@ -77,6 +80,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: Ec2ConfigEntry) -> bool:
         did=str(entry.data[CONF_GATEWAY_DID]),
         passcode=entry.data.get(CONF_PASSCODE),
     )
+    journal = Journal(journal_store(hass, entry.entry_id))
+    await journal.async_load()
     coordinator = Ec2Coordinator(
         hass,
         host,
@@ -86,6 +91,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: Ec2ConfigEntry) -> bool:
         cloud=cloud,
         gateway_name=entry.title,
         config_entry=entry,
+        journal=journal,
     )
     await coordinator.async_config_entry_first_refresh()
 
@@ -95,6 +101,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: Ec2ConfigEntry) -> bool:
     manager.api_listen = entry.options.get(CONF_API_LISTEN, DEFAULT_API_LISTEN)
     manager.rtsp_listen = entry.options.get(CONF_RTSP_LISTEN, DEFAULT_RTSP_LISTEN)
     manager.webrtc_listen = entry.options.get(CONF_WEBRTC_LISTEN, DEFAULT_WEBRTC_LISTEN)
+    manager.max_viewing = int(entry.options.get(CONF_MAX_VIEWING, DEFAULT_MAX_VIEWING))
 
     gateway_id = f"gateway_{entry.data[CONF_GATEWAY_DID]}"
     # The cameras hang off the gateway (`via_device`), so the gateway has to
@@ -183,6 +190,11 @@ async def async_unload_entry(hass: HomeAssistant, entry: Ec2ConfigEntry) -> bool
         if (forget_shutdown := store.get("forget_shutdown")) is not None:
             forget_shutdown()
     return True
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: Ec2ConfigEntry) -> None:
+    """Take the diary along when a gateway is removed for good."""
+    await journal_store(hass, entry.entry_id).async_remove()
 
 
 async def _async_update_listener(hass: HomeAssistant, entry: Ec2ConfigEntry) -> None:

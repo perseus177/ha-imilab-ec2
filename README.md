@@ -186,10 +186,42 @@ ends the pause at once, for example after charging the camera.
 
 ## When the battery drains quickly
 
+**A viewer that never hangs up is the first thing to rule out.** Closing the
+picture on a phone ends the stream only a few seconds later, and if the phone is
+locked or switched to another app before that, the connection can stay open: one
+such viewer kept a camera streaming for 74 minutes. Two things guard against it:
+
+* **A time limit.** A stream is ended for everybody after 5 minutes, external
+  players such as Kodi included. Change it under **Configure** on the integration
+  entry; 0 turns it off. After that the camera is left alone for a minute, or a
+  player that reconnects by itself would start the next round.
+* **The *Stop stream* button** of each camera ends all its streams at once. If a
+  switch shows and hides the camera card, press the button when it turns off:
+
+  ```yaml
+  triggers:
+    - trigger: state
+      entity_id: input_boolean.show_balcony_camera
+      to: "off"
+  actions:
+    - action: button.press
+      target:
+        entity_id: button.balcony_camera_stop_stream
+  ```
+
+After its last viewer has left, a camera keeps running for another 10 seconds.
+Kodi opens every stream twice, and this lets the second one join the first.
+
+The battery sensor has the attributes `last_sign_of_life` and `may_be_outdated`.
+The gateway goes on reporting the last level it got, so a camera that went quiet
+at 100 % shows 100 % for weeks; after two days of silence the log says so. The
+diagnostics contain a `journal` of what happened to the cameras, kept across
+restarts, and a `motion_history` with the number of motion events per day.
+
 Download the diagnostics (integration entry → ⋮ → **Download diagnostics**).
-The `go2rtc` section lists when each stream started and stopped, so you can see
-how long the camera was kept awake. It covers the time since Home Assistant
-last started, up to 400 lines.
+The `journal` lists when each stream started and stopped, so you can see how long
+the camera was kept awake. The `go2rtc` section has the details since Home
+Assistant last started, up to 400 lines.
 
 ## Credits
 

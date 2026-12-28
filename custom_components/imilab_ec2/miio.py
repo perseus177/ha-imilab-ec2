@@ -308,7 +308,7 @@ class MiioGateway:
         )
 
     def info(self) -> dict[str, Any]:
-        """`miIO.info` -- firmware, wifi AP, IP, gateway MAC."""
+        """`miIO.info` -- firmware, uptime, wifi AP, IP, gateway MAC."""
         result = self._call("miIO.info")
         return result if isinstance(result, dict) else {}
 

@@ -118,11 +118,13 @@ _QUOTED = r'"(?:[^"\\]|\\.)*"'
 _FAILED = re.compile(
     r"xiaomi: open failed did=(?P<did>\S*) mac=(?P<mac>\S*) stage=(?P<stage>\w+) "
     rf"after=(?P<after>[\d.]+)s wakeup=(?P<wakeup>{_QUOTED}) "
-    rf"messages=(?P<messages>{_QUOTED}) error=(?P<error>{_QUOTED})"
+    rf"messages=(?P<messages>{_QUOTED}) steps=(?P<steps>{_QUOTED}) "
+    rf"error=(?P<error>{_QUOTED})"
 )
 _OPENED = re.compile(
     r"xiaomi: opened did=(?P<did>\S*) mac=(?P<mac>\S*) after=(?P<after>[\d.]+)s "
-    rf"wakeup=(?P<wakeup>{_QUOTED}) messages=(?P<messages>{_QUOTED})"
+    rf"wakeup=(?P<wakeup>{_QUOTED}) messages=(?P<messages>{_QUOTED}) "
+    rf"steps=(?P<steps>{_QUOTED})"
 )
 # Written when the answer to the wake-up call comes, which can be after the
 # camera is up.
@@ -134,6 +136,10 @@ _WAKEUP = re.compile(
 _PAUSE = re.compile(
     r"xiaomi: pause did=(?P<did>\S*) mac=(?P<mac>\S*) for=(?P<seconds>\d+)s "
     r"failures=(?P<failures>\d+)"
+)
+# One viewing has reached its time limit; the stream is ended for everybody.
+_LIMIT = re.compile(
+    r"xiaomi: limit did=(?P<did>\S*) mac=(?P<mac>\S*) after=(?P<seconds>\d+)s"
 )
 # go2rtc's own line about a stream that was running. It quotes the error only
 # when it has to.
@@ -155,7 +161,8 @@ _NETWORK = re.compile(
 class StreamEvent:
     """One thing go2rtc said about one camera."""
 
-    kind: str  # "opened", "failed", "lost", "stopped", "wakeup" or "pause"
+    # "opened", "failed", "lost", "stopped", "wakeup", "pause" or "limit"
+    kind: str
     mac: str
     reason: Reason | None = None
     error: str = ""
@@ -165,6 +172,8 @@ class StreamEvent:
     # ack timeout" as well (#4). The gateway has not been seen to say anything.
     wakeup: str = ""
     messages: str = ""
+    # How long each step of opening the camera took.
+    steps: str = ""
 
 
 def _unquote(text: str) -> str:
@@ -219,6 +228,7 @@ def parse(line: str) -> StreamEvent | None:
             after=float(match["after"]),
             wakeup=_unquote(match["wakeup"]),
             messages=_unquote(match["messages"]),
+            steps=_unquote(match["steps"]),
         )
     if match := _OPENED.search(line):
         return StreamEvent(
@@ -227,6 +237,11 @@ def parse(line: str) -> StreamEvent | None:
             after=float(match["after"]),
             wakeup=_unquote(match["wakeup"]),
             messages=_unquote(match["messages"]),
+            steps=_unquote(match["steps"]),
+        )
+    if match := _LIMIT.search(line):
+        return StreamEvent(
+            kind="limit", mac=match["mac"].lower(), after=float(match["seconds"])
         )
     if match := _WAKEUP.search(line):
         return StreamEvent(
@@ -269,6 +284,7 @@ class StreamHealth:
     gateway: str = ""
     wakeup: str = ""
     messages: str = ""
+    steps: str = ""
     opened_at: datetime | None = None
     stopped_at: datetime | None = None
     failed_at: datetime | None = None
@@ -287,6 +303,7 @@ class StreamHealth:
         self.error = self.gateway = ""
         self.woken(event)
         self.messages = event.messages
+        self.steps = event.steps
         self.opened_at = now
         self.stopped_at = None
         self.paused_until = None
@@ -315,6 +332,7 @@ class StreamHealth:
         self.gateway = gateway
         self.woken(event)
         self.messages = event.messages
+        self.steps = event.steps
         self.failed_at = now
         self.failures += 1
         if (
@@ -353,6 +371,8 @@ def describe(
     problem, advice = _TEXT[reason]
     waited = f" after {event.after:.0f} s" if event.after is not None else ""
     details = [f"go2rtc{waited}: {event.error or 'no detail'}"]
+    if event.steps:
+        details.append(f"steps: {event.steps}")
     if event.messages:
         details.append(f"gateway messages: {event.messages}")
     return (

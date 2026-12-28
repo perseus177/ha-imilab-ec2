@@ -748,6 +748,42 @@ class XiaomiCloud:
         events = [item for item in reply.get("result") or [] if isinstance(item, dict)]
         return (events[0] if events else None), reply
 
+    async def async_motion_times(
+        self, country: str, did: str, since: int, pages: int = 20
+    ) -> list[int]:
+        """When the gateway reported motion, newest first, in epoch seconds.
+
+        The cloud decides how many it returns at a time, so go on from the
+        oldest one until there are no more, or `pages` replies have been read.
+        """
+        times: list[int] = []
+        until = int(time.time()) + 60
+        for _ in range(pages):
+            payload = {
+                "did": did,
+                "type": "event",
+                "key": "motion",
+                "time_start": since,
+                "time_end": until,
+                "limit": 100,
+            }
+            reply = await self._async_api(
+                api_host(country) + "/user/get_user_device_data",
+                {"data": json.dumps(payload)},
+            )
+            if not isinstance(reply, dict) or reply.get("code") not in (0, None):
+                raise XiaomiCloudError(f"motion history: {str(reply)[:200]}")
+            page = [
+                int(item["time"])
+                for item in reply.get("result") or []
+                if isinstance(item, dict) and str(item.get("time", "")).isdigit()
+            ]
+            if not page:
+                break
+            times += page
+            until = min(page) - 1
+        return sorted(set(times), reverse=True)
+
     async def async_p2p_probe(
         self, country: str, did: str, passcode: str | None = None
     ) -> dict[str, Any]:

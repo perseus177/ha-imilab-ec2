@@ -53,8 +53,14 @@ SENSORS: tuple[Ec2SensorDescription, ...] = (
         value=lambda _c, camera: camera.battery if camera else None,
         # Raw fields from the gateway; which one means "charging" is not
         # established yet, so neither is interpreted.
-        attributes=lambda _c, camera: (
-            {"battery_status": camera.battery_status, "power": camera.power}
+        attributes=lambda c, camera: (
+            {
+                "battery_status": camera.battery_status,
+                "power": camera.power,
+                # The gateway keeps showing the last level it got.
+                "last_sign_of_life": c.last_heard(camera.slug),
+                "may_be_outdated": c.is_silent(camera.slug),
+            }
             if camera
             else {}
         ),
@@ -171,6 +177,7 @@ class Ec2GatewayStatusSensor(CoordinatorEntity[Ec2Coordinator], SensorEntity):
         return {
             "diagnosis": self.coordinator.diagnosis,
             "cloud_error": self.coordinator.cloud_error,
+            **self.coordinator.gateway_info,
         }
 
 
