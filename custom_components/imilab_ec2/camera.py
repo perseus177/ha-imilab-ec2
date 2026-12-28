@@ -30,10 +30,12 @@ import time
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import aiohttp
 from homeassistant.components.camera import Camera, CameraEntityFeature
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import MAJOR_VERSION, MINOR_VERSION
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -49,10 +51,9 @@ from .miio import CameraInfo
 
 _LOGGER = logging.getLogger(__name__)
 
-_DEVICE_INFO_HAS_VIA_ID = "via_device_id" in (
-    getattr(DeviceInfo, "__required_keys__", frozenset())
-    | getattr(DeviceInfo, "__optional_keys__", frozenset())
-)
+# Home Assistant 2026.8 links devices by registry id and deprecates the identifier
+# tuple (removed in 2027.8); older versions only know the tuple.
+_LINK_BY_ID = (MAJOR_VERSION, MINOR_VERSION) >= (2026, 8)
 
 SNAPSHOT_TIMEOUT = 10
 # After go2rtc dials the camera for a viewer, try to grab a frame at these
@@ -84,21 +85,22 @@ def camera_device_info(
     data: Ec2RuntimeData, slug: str, camera: CameraInfo | None
 ) -> DeviceInfo:
     """The camera's device, shared by its camera and sensor entities."""
-    info = DeviceInfo(
+    link: dict[str, Any] = (
+        {"via_device_id": data.gateway_device_id}
+        if _LINK_BY_ID and data.gateway_device_id
+        else {"via_device": (DOMAIN, data.gateway_id)}
+    )
+    # All in one go: from 2026.12 a DeviceInfo is not a dict any more, and setting
+    # an item on it stops working in 2027.12.
+    return DeviceInfo(
         identifiers={(DOMAIN, slug)},
         name=data.coordinator.name_for(slug),
         manufacturer="IMILAB / Xiaomi",
         model="EC2 camera",
         model_id="CMSXJ11A",
         sw_version=camera.version if camera else None,
+        **link,
     )
-    # Home Assistant 2026.8 links devices by registry id and deprecates the
-    # identifier tuple (removed in 2027.8); older versions only know the tuple.
-    if _DEVICE_INFO_HAS_VIA_ID and data.gateway_device_id:
-        info["via_device_id"] = data.gateway_device_id
-    else:
-        info["via_device"] = (DOMAIN, data.gateway_id)
-    return info
 
 
 @dataclass(frozen=True)
