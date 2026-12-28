@@ -51,8 +51,7 @@ SENSORS: tuple[Ec2SensorDescription, ...] = (
         native_unit_of_measurement=PERCENTAGE,
         state_class=SensorStateClass.MEASUREMENT,
         value=lambda _c, camera: camera.battery if camera else None,
-        # Raw fields from the gateway; which one means "charging" is not
-        # established yet, so neither is interpreted.
+        # Raw fields from the gateway; the charging sensor interprets the first.
         attributes=lambda c, camera: (
             {
                 "battery_status": camera.battery_status,

@@ -50,7 +50,12 @@ from .xiaomi_cloud import XiaomiCloud
 
 _LOGGER = logging.getLogger(__name__)
 
-PLATFORMS = [Platform.BUTTON, Platform.CAMERA, Platform.SENSOR]
+PLATFORMS = [
+    Platform.BINARY_SENSOR,
+    Platform.BUTTON,
+    Platform.CAMERA,
+    Platform.SENSOR,
+]
 
 type Ec2ConfigEntry = ConfigEntry[Ec2RuntimeData]
 

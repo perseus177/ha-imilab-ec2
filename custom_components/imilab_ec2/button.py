@@ -1,8 +1,8 @@
 """A button that ends every stream of a camera.
 
-Closing the picture is not always enough: a phone that is locked or switched to
-another app right after that can keep the connection, and with it the camera,
-going for hours. Press this from an automation when the viewing is over.
+Closing the picture is not always enough: the connection of the viewer, and with
+it the camera, can go on for hours after that. Press this from an automation when
+the viewing is over.
 """
 
 from __future__ import annotations

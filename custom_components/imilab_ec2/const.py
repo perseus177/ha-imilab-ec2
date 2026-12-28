@@ -38,9 +38,9 @@ CONF_RTSP_LISTEN: Final = "rtsp_listen"
 CONF_API_LISTEN: Final = "api_listen"
 CONF_WEBRTC_LISTEN: Final = "webrtc_listen"
 CONF_WRITE_M3U: Final = "write_m3u"
-# How many minutes one stream may run; 0 is no limit. A viewer that never hangs
-# up -- a phone that was locked a moment too early -- kept a camera streaming
-# for 74 minutes, and that is what flattens these batteries.
+# How many minutes one stream may run; 0 is no limit. A viewer that never hung
+# up kept a camera streaming for 74 minutes, and that is very likely what
+# flattens these batteries.
 CONF_MAX_VIEWING: Final = "max_viewing"
 DEFAULT_MAX_VIEWING: Final = 5
 # Seconds a camera keeps running after its last viewer. Kodi opens every stream

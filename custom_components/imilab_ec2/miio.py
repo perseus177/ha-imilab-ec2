@@ -61,6 +61,15 @@ class CameraInfo:
         """Stable, lowercase id derived from the MAC."""
         return self.mac.lower()
 
+    @property
+    def charging(self) -> bool | None:
+        """Whether the camera is on its charger; None when it does not say.
+
+        2 on the charger, also when full, and 1 on battery. Seen to change
+        within four minutes of unplugging, while the level takes hours.
+        """
+        return {1: False, 2: True}.get(self.battery_status)
+
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> CameraInfo:
         """Build from one `get_camera_list` entry."""
@@ -68,10 +77,9 @@ class CameraInfo:
             mac=str(raw.get("mac", "")).upper(),
             name=str(raw.get("name", "")) or "EC2 camera",
             battery=_as_int(raw.get("battery")),
-            # NOTE: neither `battery_status` nor `power` is established as the
-            # charging flag. `power` stayed 0 on both cameras while one of them
-            # was on a charger, so it is not that. Both are exposed raw until
-            # a controlled test settles what they mean.
+            # `battery_status` says whether the camera is charging, see below.
+            # NOTE: the meaning of `power` is not established. It stays 0 with
+            # and without a charger.
             battery_status=_as_int(raw.get("battery_status")),
             power=_as_int(raw.get("power")),
             wifi=_as_int(raw.get("wifi")),

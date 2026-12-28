@@ -144,6 +144,9 @@ the same at INFO level (`P2P key rotated ... was in use for between ...`).
 * **The battery level can be hours old.** The camera reports it on its own
   roughly every four hours. The integration asks the gateway for it every 30
   minutes; a camera that is off or flat keeps showing its last value.
+* **The *Charging* sensor means "on the charger".** It stays on when the battery
+  is full, may be half an hour late, and is unknown for a camera nobody has heard
+  from in two days.
 
 ## When a stream does not start
 
@@ -186,10 +189,9 @@ ends the pause at once, for example after charging the camera.
 
 ## When the battery drains quickly
 
-**A viewer that never hangs up is the first thing to rule out.** Closing the
-picture on a phone ends the stream only a few seconds later, and if the phone is
-locked or switched to another app before that, the connection can stay open: one
-such viewer kept a camera streaming for 74 minutes. Two things guard against it:
+**A viewer that never hangs up is the first thing to rule out.** The connection
+can outlive the picture: one camera went on streaming for 74 minutes after its
+card had been hidden, with nobody watching. Two things guard against it:
 
 * **A time limit.** A stream is ended for everybody after 5 minutes, external
   players such as Kodi included. Change it under **Configure** on the integration
