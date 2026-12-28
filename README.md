@@ -195,8 +195,10 @@ card had been hidden, with nobody watching. Two things guard against it:
 
 * **A time limit.** A stream is ended for everybody after 5 minutes, external
   players such as Kodi included. Change it under **Configure** on the integration
-  entry; 0 turns it off. After that the camera is left alone for a minute, or a
-  player that reconnects by itself would start the next round.
+  entry; 0 turns it off. A player that was left open keeps asking for the
+  stream, so the camera then stays off until nobody has asked for two minutes (up
+  to five for a player that asks rarely). To go on watching, close the camera and
+  open it again after two minutes.
 * **The *Stop stream* button** of each camera ends all its streams at once. If a
   switch shows and hides the camera card, press the button when it turns off:
 

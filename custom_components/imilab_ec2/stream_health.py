@@ -141,6 +141,11 @@ _PAUSE = re.compile(
 _LIMIT = re.compile(
     r"xiaomi: limit did=(?P<did>\S*) mac=(?P<mac>\S*) after=(?P<seconds>\d+)s"
 )
+# A viewer left open has asked for the camera again after the time limit. It stays
+# off until nobody has asked for this long, or longer when players ask rarely.
+_HOLD = re.compile(
+    r"xiaomi: hold did=(?P<did>\S*) mac=(?P<mac>\S*) quiet=(?P<seconds>\d+)s"
+)
 # go2rtc's own line about a stream that was running. It quotes the error only
 # when it has to.
 _LOST = re.compile(
@@ -161,7 +166,7 @@ _NETWORK = re.compile(
 class StreamEvent:
     """One thing go2rtc said about one camera."""
 
-    # "opened", "failed", "lost", "stopped", "wakeup", "pause" or "limit"
+    # "opened", "failed", "lost", "stopped", "wakeup", "pause", "limit" or "hold"
     kind: str
     mac: str
     reason: Reason | None = None
@@ -242,6 +247,10 @@ def parse(line: str) -> StreamEvent | None:
     if match := _LIMIT.search(line):
         return StreamEvent(
             kind="limit", mac=match["mac"].lower(), after=float(match["seconds"])
+        )
+    if match := _HOLD.search(line):
+        return StreamEvent(
+            kind="hold", mac=match["mac"].lower(), after=float(match["seconds"])
         )
     if match := _WAKEUP.search(line):
         return StreamEvent(

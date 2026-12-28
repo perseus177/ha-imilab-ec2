@@ -490,6 +490,16 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
             )
             self.async_update_listeners()
             return
+        if event.kind == "hold":
+            # No fixed time any more, it depends on when the viewer gives up.
+            health.paused_until = None
+            self._note(
+                f"{name}: a viewer left open keeps asking for the stream, the "
+                f"camera stays off until nobody has asked for "
+                f"{(event.after or 0) / 60:.0f} min"
+            )
+            self.async_update_listeners()
+            return
         if event.kind == "pause":
             health.paused_until = now + timedelta(seconds=event.after or 0)
             self._note(

@@ -117,7 +117,7 @@
     "step": {
       "init": {
         "title": "Streaming",
-        "description": "A stream is ended for everybody when it reaches the time limit, so that a forgotten viewer cannot flatten the camera. 0 turns the limit off.\n\nPorts for the bundled go2rtc. They must not be taken by another go2rtc on this host - the go2rtc add-on, Frigate or WebRTC Camera usually hold 1984, 8554 and 8555 - or this one serves nothing.\n\nRTSP must stay reachable from your network if external players (for example Kodi via IPTV Simple) pull these streams, so use `:port`, not `127.0.0.1:port`.",
+        "description": "A stream is ended for everybody when it reaches the time limit, so that a forgotten viewer cannot flatten the camera. To go on watching, close the camera and open it again after two minutes. 0 turns the limit off.\n\nPorts for the bundled go2rtc. They must not be taken by another go2rtc on this host - the go2rtc add-on, Frigate or WebRTC Camera usually hold 1984, 8554 and 8555 - or this one serves nothing.\n\nRTSP must stay reachable from your network if external players (for example Kodi via IPTV Simple) pull these streams, so use `:port`, not `127.0.0.1:port`.",
         "data": {
           "max_viewing": "Longest stream, in minutes",
           "rtsp_listen": "RTSP listen address",
