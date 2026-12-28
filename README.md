@@ -184,21 +184,25 @@ under ⋮ → **Reconfigure** on the integration entry.
 After three attempts in a row without any video, the camera is left alone for a
 minute, then for two, and later for up to five. A viewer left open would otherwise
 keep trying to wake it, which costs battery. The *Stream status* attribute
-`next_attempt_after` says when it may be tried again; reloading the integration
-ends the pause at once, for example after charging the camera.
+`next_attempt_after` says when it may be tried again; the *Allow viewing*
+button ends the pause at once, for example after charging the camera.
 
 ## When the battery drains quickly
 
 **A viewer that never hangs up is the first thing to rule out.** The connection
 can outlive the picture: one camera went on streaming for 74 minutes after its
-card had been hidden, with nobody watching. Two things guard against it:
+card had been hidden, with nobody watching. This guards against it:
 
 * **A time limit.** A stream is ended for everybody after 5 minutes, external
   players such as Kodi included. Change it under **Configure** on the integration
   entry; 0 turns it off. A player that was left open keeps asking for the
   stream, so the camera then stays off until nobody has asked for two minutes (up
-  to five for a player that asks rarely). To go on watching, close the camera and
-  open it again after two minutes.
+  to five for a player that asks rarely).
+* **The *Allow viewing* button** of each camera ends that wait at once. Press it
+  to go on watching; without it, close the camera and leave it alone for the two
+  minutes, because every attempt starts them again. If a switch shows your camera
+  card, press the button from an automation when the switch turns on. Do not press
+  it from anything that runs by itself, or the time limit protects nothing.
 * **The *Stop stream* button** of each camera ends all its streams at once. If a
   switch shows and hides the camera card, press the button when it turns off:
 

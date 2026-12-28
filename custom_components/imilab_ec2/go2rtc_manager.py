@@ -58,7 +58,7 @@ _LOGGER = logging.getLogger(__name__)
 
 # Our own release, not AlexxIT's. Pinned on purpose.
 RELEASE_REPO = "perseus177/ha-imilab-ec2"
-BINARY_VERSION = "1.9.14-ec2.11"
+BINARY_VERSION = "1.9.14-ec2.12"
 DOWNLOAD_TIMEOUT = 300
 # go2rtc output kept in memory for the diagnostics download and for the
 # post-mortem logged when the process dies.
@@ -628,8 +628,16 @@ class Go2rtcManager:
 
     async def async_stop_camera(self, mac: str) -> int:
         """End every stream of a camera; returns how many were running."""
+        return await self._async_camera_command("stop", mac, "stopped")
+
+    async def async_allow_camera(self, mac: str) -> int:
+        """Let a camera be opened at once; returns how many pauses that ended."""
+        return await self._async_camera_command("allow", mac, "allowed")
+
+    async def _async_camera_command(self, command: str, mac: str, result: str) -> int:
+        """Ask go2rtc to do something with one camera."""
         port = self.api_listen.rsplit(":", 1)[-1]
-        url = f"http://127.0.0.1:{port}/api/xiaomi/stop"
+        url = f"http://127.0.0.1:{port}/api/xiaomi/{command}"
         try:
             async with async_get_clientsession(self._hass).post(
                 url, params={"mac": mac}, timeout=aiohttp.ClientTimeout(total=20)
@@ -639,7 +647,7 @@ class Go2rtcManager:
                 reply = await response.json(content_type=None)
         except (aiohttp.ClientError, TimeoutError, ValueError) as err:
             raise Go2rtcError(f"go2rtc API: {err}") from err
-        return int(reply.get("stopped", 0)) if isinstance(reply, dict) else 0
+        return int(reply.get(result, 0)) if isinstance(reply, dict) else 0
 
     async def async_stop(self) -> None:
         """Stop go2rtc and its supervisor."""

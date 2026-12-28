@@ -531,6 +531,14 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
                 f"{DOMAIN} stream failure {slug}",
             )
 
+    @callback
+    def async_viewing_allowed(self, slug: str) -> None:
+        """Somebody has ended the wait after the time limit or after failures."""
+        if health := self.streams.get(slug):
+            health.paused_until = None
+        self._note(f"{self.name_for(slug)}: viewing allowed again by hand")
+        self.async_update_listeners()
+
     async def _async_stream_failed(
         self, event: StreamEvent, reason: Reason, noted_at: datetime
     ) -> None:
