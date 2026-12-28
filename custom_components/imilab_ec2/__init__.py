@@ -7,8 +7,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP, Platform
+from homeassistant.core import Event, HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
@@ -179,7 +179,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: Ec2ConfigEntry) -> bool
     else:
         manager = _async_get_manager(hass)
         await manager.async_stop()
-        hass.data.pop(DOMAIN, None)
+        store = hass.data.pop(DOMAIN, None) or {}
+        if (forget_shutdown := store.get("forget_shutdown")) is not None:
+            forget_shutdown()
     return True
 
 
@@ -192,7 +194,20 @@ def _async_get_manager(hass: HomeAssistant) -> Go2rtcManager:
     """The one go2rtc process, created on first use."""
     store = hass.data.setdefault(DOMAIN, {})
     if "go2rtc" not in store:
-        store["go2rtc"] = Go2rtcManager(hass, Path(hass.config.path(DOMAIN)))
+        manager = Go2rtcManager(hass, Path(hass.config.path(DOMAIN)))
+        store["go2rtc"] = manager
+
+        # Home Assistant does not unload entries when it shuts down, and a child
+        # process outlives it. Where only Home Assistant restarts and not the
+        # whole container, the old go2rtc then kept the ports and the new one
+        # served nothing (#4).
+        async def _async_shutdown(_event: Event) -> None:
+            store.pop("forget_shutdown", None)
+            await manager.async_stop()
+
+        store["forget_shutdown"] = hass.bus.async_listen_once(
+            EVENT_HOMEASSISTANT_STOP, _async_shutdown
+        )
     return store["go2rtc"]
 
 

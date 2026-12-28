@@ -130,9 +130,9 @@ the same at INFO level (`P2P key rotated ... was in use for between ...`).
 
 ## Things that are the hardware, not bugs
 
-* **Cold start is roughly 16–20 seconds.** Waking a battery camera and
-  negotiating P2P takes that long. Give anything consuming these streams a
-  generous timeout.
+* **A camera needs a few seconds to start.** Between 5 and 20 seconds have been
+  seen for waking a battery camera and negotiating P2P. Give anything consuming
+  these streams a generous timeout.
 * **The gateway serves one client at a time.** Connecting from Home Assistant
   will drop the phone app out of live view, and vice versa. Do not test in a
   loop.
@@ -174,9 +174,15 @@ things went wrong:
 If the camera asks for a passcode or a fingerprint in the Mi Home app, the Xiaomi
 cloud issues no stream credentials and the stream status is *Protected in Mi
 Home, passcode needed*. Either turn the protection off, or enter the passcode
-under ⋮ → **Reconfigure** on the integration entry. That a protected camera gets
-no credentials is confirmed; that sending the passcode helps is not yet, it only
-follows what the app does. Please report whether it works for you.
+under ⋮ → **Reconfigure** on the integration entry.
+
+### Pause after repeated failures
+
+After three attempts in a row without any video, the camera is left alone for a
+minute, then for two, and later for up to five. A viewer left open would otherwise
+keep trying to wake it, which costs battery. The *Stream status* attribute
+`next_attempt_after` says when it may be tried again; reloading the integration
+ends the pause at once, for example after charging the camera.
 
 ## When the battery drains quickly
 

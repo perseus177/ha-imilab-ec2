@@ -374,6 +374,16 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
             health.woken(event)
             self.async_update_listeners()
             return
+        if event.kind == "pause":
+            health.paused_until = now + timedelta(seconds=event.after or 0)
+            _LOGGER.info(
+                "%s: no video several times in a row, leaving the camera alone "
+                "for %.0f s",
+                name,
+                event.after or 0,
+            )
+            self.async_update_listeners()
+            return
         if event.kind == "opened":
             failures = health.opened(event, now)
             _LOGGER.info(
@@ -460,6 +470,7 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
             "wake_up_call": health.wakeup or None,
             "gateway_messages": health.messages or None,
             "failed_attempts": health.failures,
+            "next_attempt_after": _local(health.paused_until),
             "last_failure": _local(health.failed_at),
             "last_video": _local(health.opened_at),
             "wake_seconds": health.wake_seconds,

@@ -130,6 +130,11 @@ _WAKEUP = re.compile(
     r"xiaomi: wakeup did=(?P<did>\S*) mac=(?P<mac>\S*) after=(?P<after>[\d.]+)s "
     rf"answer=(?P<answer>{_QUOTED})"
 )
+# After repeated failures go2rtc leaves the camera alone for a while.
+_PAUSE = re.compile(
+    r"xiaomi: pause did=(?P<did>\S*) mac=(?P<mac>\S*) for=(?P<seconds>\d+)s "
+    r"failures=(?P<failures>\d+)"
+)
 # go2rtc's own line about a stream that was running. It quotes the error only
 # when it has to.
 _LOST = re.compile(
@@ -150,14 +155,14 @@ _NETWORK = re.compile(
 class StreamEvent:
     """One thing go2rtc said about one camera."""
 
-    kind: str  # "opened", "failed", "lost", "stopped" or "wakeup"
+    kind: str  # "opened", "failed", "lost", "stopped", "wakeup" or "pause"
     mac: str
     reason: Reason | None = None
     error: str = ""
     after: float | None = None
     # The cloud's answer to the wake-up call, and what the gateway said on its
-    # own. Neither is interpreted: it is not known yet what they look like when
-    # all is well.
+    # own. The answer says nothing about the camera: one that works gets "user
+    # ack timeout" as well (#4). The gateway has not been seen to say anything.
     wakeup: str = ""
     messages: str = ""
 
@@ -230,6 +235,10 @@ def parse(line: str) -> StreamEvent | None:
             after=float(match["after"]),
             wakeup=_unquote(match["answer"]),
         )
+    if match := _PAUSE.search(line):
+        return StreamEvent(
+            kind="pause", mac=match["mac"].lower(), after=float(match["seconds"])
+        )
     if match := _STOPPED.search(line):
         return StreamEvent(kind="stopped", mac=match["mac"].lower())
     if match := _LOST.search(line):
@@ -263,6 +272,8 @@ class StreamHealth:
     opened_at: datetime | None = None
     stopped_at: datetime | None = None
     failed_at: datetime | None = None
+    # Until when go2rtc leaves the camera alone.
+    paused_until: datetime | None = None
     wake_seconds: float | None = None
     # Failures since the last success.
     failures: int = 0
@@ -278,6 +289,7 @@ class StreamHealth:
         self.messages = event.messages
         self.opened_at = now
         self.stopped_at = None
+        self.paused_until = None
         self.wake_seconds = event.after
         self._warned = self._warned_at = None
         return failures
@@ -341,8 +353,6 @@ def describe(
     problem, advice = _TEXT[reason]
     waited = f" after {event.after:.0f} s" if event.after is not None else ""
     details = [f"go2rtc{waited}: {event.error or 'no detail'}"]
-    if event.wakeup:
-        details.append(f"wake-up call: {event.wakeup}")
     if event.messages:
         details.append(f"gateway messages: {event.messages}")
     return (

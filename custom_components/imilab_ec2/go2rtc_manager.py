@@ -18,12 +18,15 @@ alongside it on different ports and does not interfere.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import logging
 import os
 import platform
 import re
+import signal
 import stat
+import time
 from collections import deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
@@ -53,7 +56,7 @@ _LOGGER = logging.getLogger(__name__)
 
 # Our own release, not AlexxIT's. Pinned on purpose.
 RELEASE_REPO = "perseus177/ha-imilab-ec2"
-BINARY_VERSION = "1.9.14-ec2.8"
+BINARY_VERSION = "1.9.14-ec2.9"
 DOWNLOAD_TIMEOUT = 300
 # go2rtc output kept in memory for the diagnostics download and for the
 # post-mortem logged when the process dies.
@@ -110,6 +113,47 @@ ARCH_MAP = {
 }
 
 RESTART_BACKOFF = (1, 2, 5, 10, 30, 60)
+# How long a leftover go2rtc gets to exit before it is killed.
+LEFTOVER_GRACE = 5.0
+
+
+def _leftovers(base_dir: Path, proc: Path = Path("/proc")) -> list[int]:
+    """Processes running a go2rtc of ours that nobody looks after any more.
+
+    One stays behind when Home Assistant is killed rather than shut down. Only
+    a program that lives in our own directory is ever matched.
+    """
+    # The kernel reports the real path, whatever links the config dir goes through.
+    ours = f"{os.path.realpath(base_dir)}{os.sep}go2rtc-"
+    found = []
+    for entry in proc.glob("[0-9]*"):
+        try:
+            if os.readlink(entry / "exe").startswith(ours):
+                found.append(int(entry.name))
+        except OSError:
+            continue  # gone meanwhile, or not ours to look at
+    return found
+
+
+def _stop_leftovers(base_dir: Path) -> None:
+    """End them, so that their ports are free. Blocking."""
+    pids = _leftovers(base_dir)
+    if not pids:
+        return
+    _LOGGER.warning(
+        "Stopping go2rtc left behind by an earlier Home Assistant (pid %s)",
+        ", ".join(map(str, pids)),
+    )
+    for sig, grace in ((signal.SIGTERM, LEFTOVER_GRACE), (signal.SIGKILL, 1.0)):
+        for pid in pids:
+            with contextlib.suppress(OSError):
+                os.kill(pid, sig)
+        deadline = time.monotonic() + grace
+        while pids and time.monotonic() < deadline:
+            time.sleep(0.1)
+            pids = _leftovers(base_dir)
+        if not pids:
+            return
 
 
 def _human(seconds: float) -> str:
@@ -350,6 +394,8 @@ class Go2rtcManager:
             if self._process is not None and self._process.returncode is None:
                 return
             self._stopping = False
+            # Ours is not running, so whatever is there has been left behind.
+            await self._hass.async_add_executor_job(_stop_leftovers, self._base_dir)
             await self._async_spawn()
             if self._supervisor is None or self._supervisor.done():
                 self._supervisor = self._hass.async_create_background_task(
