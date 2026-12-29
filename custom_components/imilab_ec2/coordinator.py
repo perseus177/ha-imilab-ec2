@@ -33,11 +33,12 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
+from .battery import LOW, BatteryRecord
 from .const import (
-    BATTERY_LOW,
     DOMAIN,
     EVENT_INTERVAL,
     EVENT_LOOKBACK_DAYS,
+    LOW_BATTERY_INTERVAL,
     PING_INTERVAL,
     SILENT_HOURS,
     STALE_GRACE,
@@ -191,16 +192,16 @@ class CloudSource:
             raise XiaomiCloudError(f"get_camera_list via cloud returned {result!r}")
         return cameras
 
-    async def async_last_event(self) -> tuple[dict[str, Any] | None, Any]:
+    async def async_last_event(self, key: str) -> tuple[dict[str, Any] | None, Any]:
         since = int(time.time()) - EVENT_LOOKBACK_DAYS * 86400
         return await self._async_call(
-            lambda cloud: cloud.async_last_event(self.country, self.did, since)
+            lambda cloud: cloud.async_last_event(self.country, self.did, since, key)
         )
 
-    async def async_motion_times(self) -> list[int]:
+    async def async_event_times(self, key: str) -> list[int]:
         since = int(time.time()) - EVENT_LOOKBACK_DAYS * 86400
         return await self._async_call(
-            lambda cloud: cloud.async_motion_times(self.country, self.did, since)
+            lambda cloud: cloud.async_event_times(self.country, self.did, since, key)
         )
 
     async def async_p2p_probe(self) -> dict[str, Any]:
@@ -267,6 +268,9 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
         # What became of the streams, per camera slug.
         self.streams: dict[str, StreamHealth] = {}
         self._low_battery: set[str] = set()
+        # The latest low battery report, whether it still matters or not.
+        self.last_low_battery: datetime | None = None
+        self._low_check_at = 0.0
         self.journal = journal or Journal()
         self._silent: set[str] = set()
         # Uptime and wifi signal of the gateway, as it reports them.
@@ -289,6 +293,9 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
             cameras = self.data
         if self._cloud is not None:
             await self._async_last_motion()
+            if time.monotonic() >= self._low_check_at:
+                self._low_check_at = time.monotonic() + LOW_BATTERY_INTERVAL
+                cameras = await self._async_low_battery(cameras)
         self._check_silence(cameras)
         return cameras
 
@@ -355,18 +362,23 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
             if time.monotonic() - read_at < HISTORY_TTL:
                 return history
         try:
-            times = await self._cloud.async_motion_times()
+            times = await self._cloud.async_event_times("motion")
+            low = await self._cloud.async_event_times("low_battery")
         except (XiaomiCloudError, ValueError) as err:
             return {"error": str(err)}
-        moments = [
-            dt_util.as_local(datetime.fromtimestamp(stamp, tz=UTC))
-            for stamp in times or []
-        ]
+        moments, reports = (
+            [
+                dt_util.as_local(datetime.fromtimestamp(stamp, tz=UTC))
+                for stamp in stamps or []
+            ]
+            for stamps in (times, low)
+        )
         history = {
             "days_back": EVENT_LOOKBACK_DAYS,
             "events": len(moments),
             "per_day": dict(Counter(f"{moment:%Y-%m-%d}" for moment in moments)),
             "latest": [f"{moment:%Y-%m-%d %H:%M:%S}" for moment in moments[:50]],
+            "low_battery": [f"{moment:%Y-%m-%d %H:%M:%S}" for moment in reports[:50]],
         }
         self._motion_history = (time.monotonic(), history)
         return history
@@ -447,7 +459,11 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
                 self._heard(slug, dt_util.utcnow())
             if camera.battery is None:
                 continue
-            if camera.battery > BATTERY_LOW:
+            if self.battery(slug).read(
+                camera.battery, camera.charging, dt_util.utcnow()
+            ):
+                self.journal.save()
+            if camera.battery > LOW:
                 self._low_battery.discard(slug)
             elif slug not in self._low_battery:
                 self._low_battery.add(slug)
@@ -655,6 +671,8 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
             )
         self._warned_local = False
         self.last_error = self.diagnosis = None
+        # The cloud is not asked any more, so its last word is history.
+        self.cloud_error = None
         self.source = "local"
         await self._async_gateway_info()
         return cameras
@@ -716,10 +734,75 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
         except (XiaomiCloudError, ValueError) as err:
             return {"error": str(err)}
 
+    def battery(self, slug: str) -> BatteryRecord:
+        """What is known about the battery beyond the level."""
+        return self.journal.batteries.setdefault(slug, BatteryRecord())
+
+    def battery_outdated(self, slug: str) -> bool:
+        """Whether the level shown is most likely an old one."""
+        return self.is_silent(slug) or self.battery(slug).outdated(dt_util.utcnow())
+
+    async def _async_low_battery(
+        self, cameras: dict[str, CameraInfo]
+    ) -> dict[str, CameraInfo]:
+        """See whether a camera has reported a low battery.
+
+        It is the only thing a camera says about its battery at once, and the
+        level can be hours or weeks behind. Returns the state of the cameras,
+        which is read again if there is a new report.
+        """
+        assert self._cloud is not None
+        try:
+            event, _reply = await self._cloud.async_last_event("low_battery")
+            moment = (
+                datetime.fromtimestamp(int(event["time"]), tz=UTC) if event else None
+            )
+        except (
+            XiaomiCloudError,
+            KeyError,
+            TypeError,
+            ValueError,
+            OSError,
+            OverflowError,
+        ) as err:
+            # Motion comes from the same place and says so when that is down.
+            _LOGGER.debug("Could not read the low battery reports: %s", err)
+            return cameras
+        self.last_low_battery = moment
+        seen = self.journal.low_seen
+        if seen is not None and (moment is None or moment <= seen):
+            return cameras
+        self.journal.low_seen = moment or dt_util.utcnow()
+        self.journal.save()
+        if seen is None or moment is None:
+            return cameras  # from before anybody was watching for it
+        if len(cameras) != 1:
+            # The report belongs to the gateway, and does not name the camera.
+            text = (
+                f"{self.gateway_name} gateway: one of its cameras reported a low "
+                f"battery at {_local(moment)}"
+            )
+            _LOGGER.warning(text)
+            self.journal.add(text)
+            return cameras
+        # On the charger there is no need to worry, so be sure about that.
+        cameras = await self._async_read_state()
+        slug, camera = next(iter(cameras.items()))
+        self._heard(slug, moment)
+        record = self.battery(slug)
+        if not record.reported_low(moment):
+            return cameras
+        text = f"{self.name_for(slug)}: reported a low battery at {_local(moment)}"
+        if record.outdated(dt_util.utcnow()):
+            text += f"; the level shown ({camera.battery} %) is an old one"
+        _LOGGER.warning("%s. Charge the camera", text)
+        self.journal.add(text)
+        return cameras
+
     async def _async_last_motion(self) -> None:
         assert self._cloud is not None
         try:
-            event, reply = await self._cloud.async_last_event()
+            event, reply = await self._cloud.async_last_event("motion")
         except XiaomiCloudError as err:
             self.event_reply = str(err)
             if not self._warned_event:

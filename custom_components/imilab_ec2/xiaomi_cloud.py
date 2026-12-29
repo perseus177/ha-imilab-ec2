@@ -722,19 +722,19 @@ class XiaomiCloud:
         return json.loads(decoded)
 
     async def async_last_event(
-        self, country: str, did: str, since: int
+        self, country: str, did: str, since: int, key: str = "motion"
     ) -> tuple[dict[str, Any] | None, Any]:
-        """The newest motion event the gateway reported to the cloud.
+        """The newest event of one kind the gateway reported to the cloud.
 
         The gateway files each one in its device data under type `event`, key
-        `motion`, with `time` in seconds. The camera event list that newer
+        `motion` or `low_battery`, with `time` in seconds. The camera event list that newer
         Xiaomi cameras use (`common/app/get/eventlist`) stays empty for this
         gateway. Returns (event or None, raw reply for the diagnostics).
         """
         payload = {
             "did": did,
             "type": "event",
-            "key": "motion",
+            "key": key,
             "time_start": since,
             "time_end": int(time.time()) + 60,
             "limit": 1,
@@ -744,14 +744,14 @@ class XiaomiCloud:
             {"data": json.dumps(payload)},
         )
         if not isinstance(reply, dict) or reply.get("code") not in (0, None):
-            raise XiaomiCloudError(f"motion events: {str(reply)[:200]}")
+            raise XiaomiCloudError(f"{key} events: {str(reply)[:200]}")
         events = [item for item in reply.get("result") or [] if isinstance(item, dict)]
         return (events[0] if events else None), reply
 
-    async def async_motion_times(
-        self, country: str, did: str, since: int, pages: int = 20
+    async def async_event_times(
+        self, country: str, did: str, since: int, key: str, pages: int = 20
     ) -> list[int]:
-        """When the gateway reported motion, newest first, in epoch seconds.
+        """When the gateway reported this event, newest first, in epoch seconds.
 
         The cloud decides how many it returns at a time, so go on from the
         oldest one until there are no more, or `pages` replies have been read.
@@ -762,7 +762,7 @@ class XiaomiCloud:
             payload = {
                 "did": did,
                 "type": "event",
-                "key": "motion",
+                "key": key,
                 "time_start": since,
                 "time_end": until,
                 "limit": 100,
@@ -772,7 +772,7 @@ class XiaomiCloud:
                 {"data": json.dumps(payload)},
             )
             if not isinstance(reply, dict) or reply.get("code") not in (0, None):
-                raise XiaomiCloudError(f"motion history: {str(reply)[:200]}")
+                raise XiaomiCloudError(f"{key} history: {str(reply)[:200]}")
             page = [
                 int(item["time"])
                 for item in reply.get("result") or []

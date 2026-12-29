@@ -78,8 +78,8 @@ STATE_RETRY_INTERVAL: Final = 300
 # the sensors go unavailable. Longer than STATE_INTERVAL, so that one failed
 # read does not flap them.
 STALE_GRACE: Final = 7200
-# A battery at or below this many percent is worth a warning in the log.
-BATTERY_LOW: Final = 15
+# How often to ask the cloud for a low battery report.
+LOW_BATTERY_INTERVAL: Final = 600
 # A camera nobody has heard from for this many hours is worth a warning: its
 # battery level stays at the last value however flat it is by now.
 SILENT_HOURS: Final = 48

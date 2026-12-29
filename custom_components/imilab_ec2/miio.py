@@ -65,10 +65,11 @@ class CameraInfo:
     def charging(self) -> bool | None:
         """Whether the camera is on its charger; None when it does not say.
 
-        2 on the charger, also when full, and 1 on battery. Seen to change
-        within four minutes of unplugging, while the level takes hours.
+        2 on the charger and 1 on battery. Seen to change within four minutes of
+        unplugging, while the level takes hours. 3 came up on a camera after six
+        hours on its charger, so presumably it means that the battery is full.
         """
-        return {1: False, 2: True}.get(self.battery_status)
+        return {1: False, 2: True, 3: True}.get(self.battery_status)
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> CameraInfo:

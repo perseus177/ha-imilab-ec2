@@ -16,6 +16,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
+from .battery import BatteryRecord
 from .const import DOMAIN
 
 STORE_VERSION = 1
@@ -28,7 +29,7 @@ def journal_store(hass: HomeAssistant, entry_id: str) -> Store[dict[str, Any]]:
 
 
 class Journal:
-    """The lines, and the two moments that have to survive a restart."""
+    """The lines, and what else has to survive a restart."""
 
     def __init__(self, store: Store[dict[str, Any]] | None = None) -> None:
         self._store = store
@@ -37,6 +38,9 @@ class Journal:
         self.heard: dict[str, datetime] = {}
         # When the gateway started, as far as its uptime says.
         self.gateway_boot: datetime | None = None
+        self.batteries: dict[str, BatteryRecord] = {}
+        # The latest low battery report that has been dealt with.
+        self.low_seen: datetime | None = None
 
     async def async_load(self) -> None:
         data = await self._store.async_load() if self._store else None
@@ -48,6 +52,10 @@ class Journal:
                 self.heard[slug] = parsed
         if boot := data.get("gateway_boot"):
             self.gateway_boot = dt_util.parse_datetime(boot)
+        for slug, record in data.get("batteries", {}).items():
+            self.batteries[slug] = BatteryRecord.load(record)
+        if seen := data.get("low_seen"):
+            self.low_seen = dt_util.parse_datetime(seen)
 
     def add(self, text: str) -> None:
         self.lines.append(f"{dt_util.now():%Y-%m-%d %H:%M:%S} {text}")
@@ -64,4 +72,6 @@ class Journal:
             "gateway_boot": self.gateway_boot.isoformat()
             if self.gateway_boot
             else None,
+            "batteries": {slug: item.dump() for slug, item in self.batteries.items()},
+            "low_seen": self.low_seen.isoformat() if self.low_seen else None,
         }

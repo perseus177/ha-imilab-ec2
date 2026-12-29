@@ -81,6 +81,10 @@ async def async_get_config_entry_diagnostics(
         slug: heard.isoformat() if (heard := coordinator.last_heard(slug)) else None
         for slug in coordinator.data or {}
     }
+    data["batteries"] = {
+        slug: {**record.dump(), "may_be_outdated": coordinator.battery_outdated(slug)}
+        for slug, record in coordinator.journal.batteries.items()
+    }
     data["motion_history"] = await coordinator.async_motion_history()
     data["go2rtc"] = {
         "pid": manager.pid,

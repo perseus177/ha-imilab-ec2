@@ -58,7 +58,8 @@ SENSORS: tuple[Ec2SensorDescription, ...] = (
                 "power": camera.power,
                 # The gateway keeps showing the last level it got.
                 "last_sign_of_life": c.last_heard(camera.slug),
-                "may_be_outdated": c.is_silent(camera.slug),
+                "level_unchanged_since": c.battery(camera.slug).level_since,
+                "may_be_outdated": c.battery_outdated(camera.slug),
             }
             if camera
             else {}

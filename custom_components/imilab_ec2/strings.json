@@ -132,6 +132,11 @@
     }
   },
   "entity": {
+    "binary_sensor": {
+      "low_battery": {
+        "name": "Low battery"
+      }
+    },
     "button": {
       "stop_stream": {
         "name": "Stop stream"

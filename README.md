@@ -198,9 +198,15 @@ the same at INFO level (`P2P key rotated ... was in use for between ...`).
   battery in days. This integration only ever returns a frame it already had.
 * **Audio is PCM A-law**, which does not fit in MP4. Record to MKV, or
   transcode.
-* **The battery level can be hours old.** The camera reports it on its own
-  roughly every four hours. The integration asks the gateway for it every 30
-  minutes; a camera that is off or flat keeps showing its last value.
+* **The battery level can be hours old, or much older.** The camera reports it on
+  its own roughly every four hours, and the gateway does not say when it last did.
+  A camera that is off or flat keeps showing its last value. The attribute
+  `may_be_outdated` tells when that is most likely the case, and
+  `level_unchanged_since` when the level last moved.
+* **The *Low battery* sensor is quicker.** The camera reports a low battery at once,
+  whatever level is shown, and the integration looks for that every ten minutes. The
+  sensor stays on until the camera has been on its charger. With several cameras on
+  one gateway the report can't be told apart, and only the level counts.
 * **The *Charging* sensor means "on the charger".** It stays on when the battery
   is full, may be half an hour late, and is unknown for a camera nobody has heard
   from in two days.
@@ -284,7 +290,7 @@ card had been hidden, with nobody watching. This guards against it:
 After its last viewer has left, a camera keeps running for another 10 seconds.
 Kodi opens every stream twice, and this lets the second one join the first.
 
-The battery sensor has the attributes `last_sign_of_life` and `may_be_outdated`.
+The battery sensor also has the attribute `last_sign_of_life`.
 The gateway goes on reporting the last level it got, so a camera that went quiet
 at 100 % shows 100 % for weeks; after two days of silence the log says so. The
 diagnostics contain a `journal` of what happened to the cameras, kept across
