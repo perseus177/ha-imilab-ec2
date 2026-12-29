@@ -86,6 +86,7 @@ async def async_get_config_entry_diagnostics(
         for slug, record in coordinator.journal.batteries.items()
     }
     data["motion_history"] = await coordinator.async_motion_history()
+    data["clips"] = runtime.recordings.diagnostics() if runtime.recordings else None
     data["go2rtc"] = {
         "pid": manager.pid,
         "restarts": manager.restarts,

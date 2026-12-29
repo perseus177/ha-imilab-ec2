@@ -60,6 +60,7 @@ from .const import (
     CONF_GATEWAY_DID,
     CONF_GATEWAY_HOST,
     CONF_GATEWAY_TOKEN,
+    CONF_KEEP_CLIPS,
     CONF_MAX_VIEWING,
     CONF_PASS_TOKEN,
     CONF_PASSCODE,
@@ -69,6 +70,7 @@ from .const import (
     CONF_USERNAME,
     CONF_WEBRTC_LISTEN,
     DEFAULT_API_LISTEN,
+    DEFAULT_KEEP_CLIPS,
     DEFAULT_MAX_VIEWING,
     DEFAULT_RTSP_LISTEN,
     DEFAULT_WEBRTC_LISTEN,
@@ -775,7 +777,7 @@ def _port_of(listen: str) -> int | None:
 
 
 class Ec2OptionsFlow(OptionsFlow):
-    """The time limit for one viewing, and ports for the bundled go2rtc.
+    """The time limit, the motion clips, and ports for the bundled go2rtc.
 
     The ports are needed whenever another go2rtc already runs on the host -- the go2rtc
     add-on, Frigate, WebRTC Camera -- because two cannot share a port, and the
@@ -789,6 +791,7 @@ class Ec2OptionsFlow(OptionsFlow):
         listens = (CONF_RTSP_LISTEN, CONF_API_LISTEN, CONF_WEBRTC_LISTEN)
         current: dict[str, Any] = {
             CONF_MAX_VIEWING: DEFAULT_MAX_VIEWING,
+            CONF_KEEP_CLIPS: DEFAULT_KEEP_CLIPS,
             CONF_RTSP_LISTEN: DEFAULT_RTSP_LISTEN,
             CONF_API_LISTEN: DEFAULT_API_LISTEN,
             CONF_WEBRTC_LISTEN: DEFAULT_WEBRTC_LISTEN,
@@ -804,6 +807,7 @@ class Ec2OptionsFlow(OptionsFlow):
                 return self.async_create_entry(
                     data={
                         CONF_MAX_VIEWING: user_input[CONF_MAX_VIEWING],
+                        CONF_KEEP_CLIPS: user_input[CONF_KEEP_CLIPS],
                         **{key: user_input[key].strip() for key in listens},
                     }
                 )
@@ -816,6 +820,9 @@ class Ec2OptionsFlow(OptionsFlow):
                     vol.Required(
                         CONF_MAX_VIEWING, default=current[CONF_MAX_VIEWING]
                     ): vol.All(vol.Coerce(int), vol.Range(min=0, max=1440)),
+                    vol.Required(
+                        CONF_KEEP_CLIPS, default=current[CONF_KEEP_CLIPS]
+                    ): vol.All(vol.Coerce(int), vol.Range(min=0, max=90)),
                     **{
                         vol.Required(key, default=current[key]): cv.string
                         for key in listens

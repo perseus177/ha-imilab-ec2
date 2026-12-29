@@ -48,6 +48,7 @@ from .const import (
 from .go2rtc_manager import Go2rtcManager
 from .journal import Journal
 from .miio import CameraInfo, MiioError, MiioGateway, ping, unreachable
+from .recordings import Recordings
 from .stream_health import (
     Reason,
     StreamEvent,
@@ -56,7 +57,7 @@ from .stream_health import (
     explain,
     refine,
 )
-from .xiaomi_cloud import XiaomiCloud, XiaomiCloudError
+from .xiaomi_cloud import Clip, ClipGone, XiaomiCloud, XiaomiCloudError
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -89,6 +90,8 @@ class Ec2RuntimeData:
     gateway_device_id: str | None = None
     # Set during setup; keeps the Xiaomi session alive on its own.
     renewer: Any = None
+    # Saves the motion clips, if that is wanted.
+    recordings: Recordings | None = None
 
 
 def static_camera(mac: str, name: str) -> CameraInfo:
@@ -169,6 +172,8 @@ class CloudSource:
                     await cloud.async_login_with_token(user_id, pass_token)
                     self._cloud = cloud
                 return await func(self._cloud)
+            except ClipGone:
+                raise
             except XiaomiCloudError:
                 # A stale session looks like any other refusal; start over
                 # once with a fresh sign-in before believing it.
@@ -202,6 +207,16 @@ class CloudSource:
         since = int(time.time()) - EVENT_LOOKBACK_DAYS * 86400
         return await self._async_call(
             lambda cloud: cloud.async_event_times(self.country, self.did, since, key)
+        )
+
+    async def async_clips(self, since: int) -> list[Clip]:
+        return await self._async_call(
+            lambda cloud: cloud.async_clips(self.country, self.did, since)
+        )
+
+    async def async_file(self, name: str) -> bytes:
+        return await self._async_call(
+            lambda cloud: cloud.async_file(self.country, self.did, name)
         )
 
     async def async_p2p_probe(self) -> dict[str, Any]:

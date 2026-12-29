@@ -5,6 +5,9 @@
     "@perseus177"
   ],
   "config_flow": true,
+  "dependencies": [
+    "ffmpeg"
+  ],
   "documentation": "https://github.com/perseus177/ha-imilab-ec2",
   "integration_type": "hub",
   "iot_class": "local_polling",

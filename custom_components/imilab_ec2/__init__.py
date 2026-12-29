@@ -23,6 +23,7 @@ from .const import (
     CONF_GATEWAY_DID,
     CONF_GATEWAY_HOST,
     CONF_GATEWAY_TOKEN,
+    CONF_KEEP_CLIPS,
     CONF_MAX_VIEWING,
     CONF_PASS_TOKEN,
     CONF_PASSCODE,
@@ -30,6 +31,7 @@ from .const import (
     CONF_USER_ID,
     CONF_WEBRTC_LISTEN,
     DEFAULT_API_LISTEN,
+    DEFAULT_KEEP_CLIPS,
     DEFAULT_MAX_VIEWING,
     DEFAULT_RTSP_LISTEN,
     DEFAULT_WEBRTC_LISTEN,
@@ -47,6 +49,7 @@ from .go2rtc_manager import (
 )
 from .journal import Journal, journal_store
 from .miio import MiioError, MiioGateway
+from .recordings import Recordings
 from .xiaomi_cloud import XiaomiCloud
 
 _LOGGER = logging.getLogger(__name__)
@@ -132,6 +135,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: Ec2ConfigEntry) -> bool:
         gateway_device_id=gateway_device.id,
     )
 
+    # The options are shared and can change without this gateway being reloaded,
+    # so they are read each time.
+    recordings = Recordings(
+        hass,
+        entry,
+        coordinator,
+        cloud,
+        days=lambda: int(
+            shared_options(hass, entry).get(CONF_KEEP_CLIPS, DEFAULT_KEEP_CLIPS)
+        ),
+    )
+    entry.runtime_data.recordings = recordings
+
     # Before go2rtc starts, so that no stream event is missed.
     entry.async_on_unload(
         async_dispatcher_connect(hass, SIGNAL_STREAM, coordinator.async_stream_event)
@@ -174,6 +190,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: Ec2ConfigEntry) -> bool:
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
+    entry.async_on_unload(coordinator.async_add_listener(recordings.async_check))
+    recordings.async_check()
     return True
 
 

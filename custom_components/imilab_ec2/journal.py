@@ -41,6 +41,10 @@ class Journal:
         self.batteries: dict[str, BatteryRecord] = {}
         # The latest low battery report that has been dealt with.
         self.low_seen: datetime | None = None
+        # The motions whose clips have been dealt with, by the time of the event,
+        # and the folder the clips are in.
+        self.clips: set[int] = set()
+        self.clip_folder: str | None = None
 
     async def async_load(self) -> None:
         data = await self._store.async_load() if self._store else None
@@ -56,6 +60,8 @@ class Journal:
             self.batteries[slug] = BatteryRecord.load(record)
         if seen := data.get("low_seen"):
             self.low_seen = dt_util.parse_datetime(seen)
+        self.clips = set(data.get("clips", []))
+        self.clip_folder = data.get("clip_folder")
 
     def add(self, text: str) -> None:
         self.lines.append(f"{dt_util.now():%Y-%m-%d %H:%M:%S} {text}")
@@ -74,4 +80,6 @@ class Journal:
             else None,
             "batteries": {slug: item.dump() for slug, item in self.batteries.items()},
             "low_seen": self.low_seen.isoformat() if self.low_seen else None,
+            "clips": sorted(self.clips),
+            "clip_folder": self.clip_folder,
         }

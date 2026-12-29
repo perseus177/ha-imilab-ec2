@@ -42,6 +42,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import aiohttp
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from yarl import URL
 
 _LOGGER = logging.getLogger(__name__)
@@ -52,6 +53,8 @@ JSON_GUARD = "&&&START&&&"
 SID = "xiaomiio"
 FORM_CT = "application/x-www-form-urlencoded"
 TIMEOUT = 20
+# A clip is about 3 MB, from a server in China that is slow at times.
+FILE_TIMEOUT = 180
 # One held-open long poll while waiting for the QR code to be scanned, and the
 # pause before retrying one that failed outright.
 QR_POLL_TIMEOUT = 60
@@ -126,6 +129,10 @@ class VerificationRequired(XiaomiCloudError):
         return self.masked_email or self.masked_phone or "your registered contact"
 
 
+class ClipGone(XiaomiCloudError):
+    """The cloud no longer has this file."""
+
+
 class QrExpired(XiaomiCloudError):
     """Nobody scanned the QR code before Xiaomi let it lapse (~5 minutes)."""
 
@@ -136,6 +143,40 @@ class QrLogin:
 
     image_data_uri: str
     login_url: str
+
+
+@dataclass(frozen=True)
+class Clip:
+    """What the cloud has of one motion: a video and a photo, both encrypted."""
+
+    time: int
+    video: str
+    video_key: str
+    photo: str
+    photo_key: str
+
+    @classmethod
+    def from_event(cls, event: dict[str, Any]) -> Clip | None:
+        """Read an event; its value is `[video, key, photo, key, "", "1"]`."""
+        try:
+            value = json.loads(event["value"])
+            clip = cls(int(event["time"]), *value[:4])
+        except (KeyError, TypeError, ValueError):
+            return None
+        names = (clip.video, clip.video_key, clip.photo, clip.photo_key)
+        if not clip.video or not all(isinstance(name, str) for name in names):
+            return None
+        return clip
+
+
+def decrypt_clip(key: str, data: bytes) -> bytes:
+    """AES-256-CBC; the key is the MD5 of the event's key, written out in hex."""
+    cipher = Cipher(
+        algorithms.AES(hashlib.md5(key.encode()).hexdigest().encode()),
+        modes.CBC(bytes(16)),
+    )
+    decryptor = cipher.decryptor()
+    return decryptor.update(data) + decryptor.finalize()
 
 
 @dataclass(frozen=True)
@@ -749,14 +790,49 @@ class XiaomiCloud:
         return (events[0] if events else None), reply
 
     async def async_event_times(
-        self, country: str, did: str, since: int, key: str, pages: int = 20
+        self, country: str, did: str, since: int, key: str
     ) -> list[int]:
-        """When the gateway reported this event, newest first, in epoch seconds.
+        """When the gateway reported this event, newest first, in epoch seconds."""
+        events = await self.async_events(country, did, since, key)
+        return sorted({int(event["time"]) for event in events}, reverse=True)
+
+    async def async_clips(self, country: str, did: str, since: int) -> list[Clip]:
+        """The recorded motions since then, whether their files still exist or not."""
+        events = await self.async_events(country, did, since, "motion")
+        return [clip for event in events if (clip := Clip.from_event(event))]
+
+    async def async_file(self, country: str, did: str, name: str) -> bytes:
+        """Download a file the gateway has uploaded; it is still encrypted."""
+        reply = await self._async_api(
+            api_host(country) + "/home/getfileurl",
+            {"data": json.dumps({"did": did, "obj_name": name})},
+        )
+        result = reply.get("result") if isinstance(reply, dict) else None
+        url = result.get("url") if isinstance(result, dict) else None
+        if not url:
+            raise XiaomiCloudError(f"no address for a clip: {str(reply)[:200]}")
+        # The address is signed, so keep it out of the error messages.
+        try:
+            async with self._session.get(
+                url, timeout=aiohttp.ClientTimeout(total=FILE_TIMEOUT)
+            ) as response:
+                if response.status == 404:
+                    raise ClipGone("no longer in the cloud")
+                if response.status != 200:
+                    raise XiaomiCloudError(f"clip download: HTTP {response.status}")
+                return await response.read()
+        except (aiohttp.ClientError, TimeoutError) as err:
+            raise XiaomiCloudError(f"clip download: {type(err).__name__}") from err
+
+    async def async_events(
+        self, country: str, did: str, since: int, key: str, pages: int = 40
+    ) -> list[dict[str, Any]]:
+        """Every event of one kind since then, newest first.
 
         The cloud decides how many it returns at a time, so go on from the
         oldest one until there are no more, or `pages` replies have been read.
         """
-        times: list[int] = []
+        events: list[dict[str, Any]] = []
         until = int(time.time()) + 60
         for _ in range(pages):
             payload = {
@@ -774,15 +850,15 @@ class XiaomiCloud:
             if not isinstance(reply, dict) or reply.get("code") not in (0, None):
                 raise XiaomiCloudError(f"{key} history: {str(reply)[:200]}")
             page = [
-                int(item["time"])
+                item
                 for item in reply.get("result") or []
                 if isinstance(item, dict) and str(item.get("time", "")).isdigit()
             ]
             if not page:
                 break
-            times += page
-            until = min(page) - 1
-        return sorted(set(times), reverse=True)
+            events += page
+            until = min(int(item["time"]) for item in page) - 1
+        return events
 
     async def async_p2p_probe(
         self, country: str, did: str, passcode: str | None = None

@@ -43,6 +43,10 @@ CONF_WRITE_M3U: Final = "write_m3u"
 # flattens these batteries.
 CONF_MAX_VIEWING: Final = "max_viewing"
 DEFAULT_MAX_VIEWING: Final = 5
+# How many days to keep the clips the cameras record on motion; 0 is not to save
+# them at all, which is the default because they take up space.
+CONF_KEEP_CLIPS: Final = "keep_clips"
+DEFAULT_KEEP_CLIPS: Final = 0
 # Seconds a camera keeps running after its last viewer. Kodi opens every stream
 # twice in a row, and this lets the second one join the first.
 LINGER_SECONDS: Final = 10

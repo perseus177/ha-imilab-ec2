@@ -166,6 +166,32 @@ may use the `server:` option by default. For everybody else set `entity:` to the
 camera instead, or allow custom servers in the options of WebRTC Camera (v3.7.1 or
 newer).
 
+## Motion clips
+
+On every motion the gateway uploads a 30 second video (1080p, with sound) and a
+photo to the Xiaomi cloud, which drops them again after a while. The integration
+can keep them: set *Days to keep motion clips* in the options, and they are saved
+to the media folder of Home Assistant.
+
+    <media folder>/imilab_ec2/<gateway>/2026-12-29/21-23-20.mp4
+    <media folder>/imilab_ec2/<gateway>/2026-12-29/21-23-20.jpg
+
+- Find them under *Media*, or point any dashboard card at them that shows a media
+  folder.
+- A clip arrives a minute or two after the motion. It is named after the moment
+  the video starts, which is about half a minute before the time of the motion
+  that the sensor shows.
+- When you turn this on, the clips that are still in the cloud are fetched as
+  well, the newest first.
+- One clip takes about 3 MB. Clips older than the days you have set are deleted;
+  other files in these folders are left alone. Nothing is saved while less than
+  2 GB is free on the disk.
+- It costs no battery and does not disturb anybody who is watching: neither the
+  camera nor the gateway is asked.
+- With several cameras on one gateway, the clips of all of them are in one folder.
+  The cloud does not say which camera it was.
+- It is off by default. Turning it off again keeps what has been saved.
+
 ## Internet outages
 
 Every connection starts with a cloud call: the cloud signs the client key and
