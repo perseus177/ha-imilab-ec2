@@ -179,5 +179,17 @@
         "name": "P2P key since"
       }
     }
+  },
+  "services": {
+    "stop_stream": {
+      "name": "Stop stream",
+      "description": "Ends the streams of a camera, so that it can go back to sleep.",
+      "fields": {
+        "keep_players": {
+          "name": "Keep external players",
+          "description": "Leave players on other devices alone, for example Kodi on a TV. The camera then keeps running until they stop or reach the time limit."
+        }
+      }
+    }
   }
 }

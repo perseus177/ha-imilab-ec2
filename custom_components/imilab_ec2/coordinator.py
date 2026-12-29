@@ -539,6 +539,11 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
         self._note(f"{self.name_for(slug)}: viewing allowed again by hand")
         self.async_update_listeners()
 
+    @callback
+    def async_viewing_renewed(self, slug: str) -> None:
+        """Somebody has joined a running stream, or wants to go on watching."""
+        self._note(f"{self.name_for(slug)}: time limit of the stream starts again")
+
     async def _async_stream_failed(
         self, event: StreamEvent, reason: Reason, noted_at: datetime
     ) -> None:

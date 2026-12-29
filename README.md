@@ -109,6 +109,63 @@ the go2rtc API and web UI off your network, and `127.0.0.1:8556` does the same
 for RTSP, which then no longer reaches external players. Use `127.0.0.1` or no
 address at all; the integration itself connects through `127.0.0.1`.
 
+### Several viewers at once
+
+Any number of people can watch the same camera, in Home Assistant and in external
+players. They share one connection to the gateway, so a second viewer costs the
+camera nothing. Two things to know:
+
+* **Use the same quality everywhere.** Another quality is another connection, and
+  the gateway serves only one. HD is the one Home Assistant uses.
+* **Give everybody their own switch** if a switch shows your camera card. With a
+  shared one, whoever turns it off ends the picture for the others as well. End
+  the stream when the last switch is off:
+
+  ```yaml
+  triggers:
+    - trigger: state
+      entity_id:
+        - input_boolean.balcony_camera_alice
+        - input_boolean.balcony_camera_bob
+      to: "on"
+      id: start
+    - trigger: state
+      entity_id:
+        - input_boolean.balcony_camera_alice
+        - input_boolean.balcony_camera_bob
+      to: "off"
+      id: stop
+  actions:
+    - choose:
+        - conditions:
+            - condition: trigger
+              id: start
+          sequence:
+            - action: button.press
+              target:
+                entity_id: button.balcony_camera_allow_viewing
+        - conditions:
+            - condition: trigger
+              id: stop
+            - condition: state
+              entity_id:
+                - input_boolean.balcony_camera_alice
+                - input_boolean.balcony_camera_bob
+              state: "off"
+          sequence:
+            - action: imilab_ec2.stop_stream
+              target:
+                entity_id: camera.balcony_camera
+              data:
+                keep_players: true
+  mode: queued
+  ```
+
+If you use the WebRTC Camera card, note that since its v3.7.0 only administrators
+may use the `server:` option by default. For everybody else set `entity:` to the
+camera instead, or allow custom servers in the options of WebRTC Camera (v3.7.1 or
+newer).
+
 ## Internet outages
 
 Every connection starts with a cloud call: the cloud signs the client key and
@@ -200,9 +257,10 @@ card had been hidden, with nobody watching. This guards against it:
   to five for a player that asks rarely).
 * **The *Allow viewing* button** of each camera ends that wait at once. Press it
   to go on watching; without it, close the camera and leave it alone for the two
-  minutes, because every attempt starts them again. If a switch shows your camera
-  card, press the button from an automation when the switch turns on. Do not press
-  it from anything that runs by itself, or the time limit protects nothing.
+  minutes, because every attempt starts them again. While the camera is running,
+  the button starts the time limit again. If a switch shows your camera card, press
+  the button from an automation when the switch turns on. Do not press it from
+  anything that runs by itself, or the time limit protects nothing.
 * **The *Stop stream* button** of each camera ends all its streams at once. If a
   switch shows and hides the camera card, press the button when it turns off:
 
@@ -216,6 +274,10 @@ card had been hidden, with nobody watching. This guards against it:
       target:
         entity_id: button.balcony_camera_stop_stream
   ```
+
+  The action `imilab_ec2.stop_stream` does the same for a camera entity. With
+  `keep_players: true` it leaves players on other devices alone, so closing the
+  picture in Home Assistant does not end the one in Kodi.
 
 After its last viewer has left, a camera keeps running for another 10 seconds.
 Kodi opens every stream twice, and this lets the second one join the first.

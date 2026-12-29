@@ -1,0 +1,10 @@
+stop_stream:
+  target:
+    entity:
+      integration: imilab_ec2
+      domain: camera
+  fields:
+    keep_players:
+      default: false
+      selector:
+        boolean:

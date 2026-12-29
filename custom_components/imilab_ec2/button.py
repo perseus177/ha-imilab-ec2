@@ -6,7 +6,8 @@ automation when the viewing is over.
 
 After the time limit the camera stays off while anybody keeps asking for it,
 because a player that was left open can't be told from a person. "Allow viewing"
-is how a person says so.
+is how a person says so. While the camera is running it starts the time limit
+again, so that somebody who joins late gets as much of it as the first viewer.
 """
 
 from __future__ import annotations
@@ -66,14 +67,16 @@ class Ec2StopStreamButton(Ec2CameraButton):
 
 
 class Ec2AllowViewingButton(Ec2CameraButton):
-    """Lets one camera be opened at once, without the wait."""
+    """Lets one camera be opened at once, or go on for the whole time again."""
 
     _attr_translation_key = "allow_viewing"
 
     async def async_press(self) -> None:
         try:
-            ended = await self._data.go2rtc.async_allow_camera(self._slug)
+            ended, renewed = await self._data.go2rtc.async_allow_camera(self._slug)
         except Go2rtcError as err:
             raise HomeAssistantError(f"Could not allow viewing: {err}") from err
         if ended:
             self._data.coordinator.async_viewing_allowed(self._slug)
+        if renewed:
+            self._data.coordinator.async_viewing_renewed(self._slug)

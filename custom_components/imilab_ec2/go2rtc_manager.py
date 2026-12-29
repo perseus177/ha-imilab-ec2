@@ -58,7 +58,7 @@ _LOGGER = logging.getLogger(__name__)
 
 # Our own release, not AlexxIT's. Pinned on purpose.
 RELEASE_REPO = "perseus177/ha-imilab-ec2"
-BINARY_VERSION = "1.9.14-ec2.12"
+BINARY_VERSION = "1.9.14-ec2.13"
 DOWNLOAD_TIMEOUT = 300
 # go2rtc output kept in memory for the diagnostics download and for the
 # post-mortem logged when the process dies.
@@ -626,28 +626,42 @@ class Go2rtcManager:
         self.p2p[did] = state
         async_dispatcher_send(self._hass, SIGNAL_P2P, did)
 
-    async def async_stop_camera(self, mac: str) -> int:
-        """End every stream of a camera; returns how many were running."""
-        return await self._async_camera_command("stop", mac, "stopped")
+    async def async_stop_camera(self, mac: str, *, keep_players: bool = False) -> int:
+        """End every stream of a camera; returns how many were running.
 
-    async def async_allow_camera(self, mac: str) -> int:
-        """Let a camera be opened at once; returns how many pauses that ended."""
-        return await self._async_camera_command("allow", mac, "allowed")
+        With keep_players, external players such as Kodi may go on.
+        """
+        extra = {"keep": "players"} if keep_players else {}
+        reply = await self._async_camera_command("stop", mac, **extra)
+        return reply.get("stopped", 0)
 
-    async def _async_camera_command(self, command: str, mac: str, result: str) -> int:
+    async def async_allow_camera(self, mac: str) -> tuple[int, int]:
+        """Let a camera be opened at once, or go on for the whole time again.
+
+        Returns how many pauses that ended, and how many running streams it
+        gave their time again.
+        """
+        reply = await self._async_camera_command("allow", mac)
+        return reply.get("allowed", 0), reply.get("renewed", 0)
+
+    async def _async_camera_command(
+        self, command: str, mac: str, **extra: str
+    ) -> dict[str, int]:
         """Ask go2rtc to do something with one camera."""
         port = self.api_listen.rsplit(":", 1)[-1]
         url = f"http://127.0.0.1:{port}/api/xiaomi/{command}"
         try:
             async with async_get_clientsession(self._hass).post(
-                url, params={"mac": mac}, timeout=aiohttp.ClientTimeout(total=20)
+                url,
+                params={"mac": mac, **extra},
+                timeout=aiohttp.ClientTimeout(total=20),
             ) as response:
                 if response.status != 200:
                     raise Go2rtcError(f"go2rtc API: HTTP {response.status}")
                 reply = await response.json(content_type=None)
         except (aiohttp.ClientError, TimeoutError, ValueError) as err:
             raise Go2rtcError(f"go2rtc API: {err}") from err
-        return int(reply.get(result, 0)) if isinstance(reply, dict) else 0
+        return reply if isinstance(reply, dict) else {}
 
     async def async_stop(self) -> None:
         """Stop go2rtc and its supervisor."""

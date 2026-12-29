@@ -33,10 +33,14 @@ from pathlib import Path
 from typing import Any
 
 import aiohttp
+import voluptuous as vol
 from homeassistant.components.camera import Camera, CameraEntityFeature
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import MAJOR_VERSION, MINOR_VERSION
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import entity_platform
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -46,7 +50,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, QUALITY_LABELS, STREAM_QUALITIES
 from .coordinator import Ec2Coordinator, Ec2RuntimeData
-from .go2rtc_manager import SIGNAL_DIAL
+from .go2rtc_manager import SIGNAL_DIAL, Go2rtcError
 from .miio import CameraInfo
 
 _LOGGER = logging.getLogger(__name__)
@@ -135,6 +139,12 @@ async def async_setup_entry(
         )
 
     async_add_entities(entities)
+
+    entity_platform.async_get_current_platform().async_register_entity_service(
+        "stop_stream",
+        {vol.Optional("keep_players", default=False): cv.boolean},
+        "async_stop_stream",
+    )
 
 
 class Ec2Camera(CoordinatorEntity[Ec2Coordinator], Camera):
@@ -245,6 +255,15 @@ class Ec2Camera(CoordinatorEntity[Ec2Coordinator], Camera):
         tmp.replace(self._snapshot_path)
 
     # -- video ----------------------------------------------------------------
+
+    async def async_stop_stream(self, keep_players: bool) -> None:
+        """The action "Stop stream": like the button, but it can spare Kodi."""
+        try:
+            await self._data.go2rtc.async_stop_camera(
+                self._camera_slug, keep_players=keep_players
+            )
+        except Go2rtcError as err:
+            raise HomeAssistantError(f"Could not stop the stream: {err}") from err
 
     async def stream_source(self) -> str | None:
         """Hand Home Assistant the RTSP URL, with the camera already awake.
