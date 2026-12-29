@@ -28,7 +28,7 @@ import signal
 import stat
 import time
 from collections import deque
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -36,6 +36,7 @@ from urllib.parse import parse_qs
 
 import aiohttp
 import yaml
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_send
@@ -169,6 +170,18 @@ def _human(seconds: float) -> str:
     if hours:
         return f"{hours}h {minutes:02d}m"
     return f"{minutes}m {rest % 60:02d}s"
+
+
+def shared_options(hass: HomeAssistant, entry: ConfigEntry) -> Mapping[str, Any]:
+    """The options for go2rtc, which all gateways share.
+
+    They are kept with every gateway. One without any was added later, or has been
+    there since before they were copied.
+    """
+    for candidate in (entry, *hass.config_entries.async_entries(DOMAIN)):
+        if candidate.options:
+            return candidate.options
+    return {}
 
 
 class Go2rtcError(Exception):

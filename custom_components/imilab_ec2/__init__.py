@@ -6,7 +6,7 @@ import logging
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP, Platform
 from homeassistant.core import Event, HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
@@ -43,6 +43,7 @@ from .go2rtc_manager import (
     Go2rtcError,
     Go2rtcManager,
     build_streams,
+    shared_options,
 )
 from .journal import Journal, journal_store
 from .miio import MiioError, MiioGateway
@@ -103,10 +104,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: Ec2ConfigEntry) -> bool:
     # go2rtc is a singleton shared by every gateway entry: one process, one
     # config file, one set of ports.
     manager = _async_get_manager(hass)
-    manager.api_listen = entry.options.get(CONF_API_LISTEN, DEFAULT_API_LISTEN)
-    manager.rtsp_listen = entry.options.get(CONF_RTSP_LISTEN, DEFAULT_RTSP_LISTEN)
-    manager.webrtc_listen = entry.options.get(CONF_WEBRTC_LISTEN, DEFAULT_WEBRTC_LISTEN)
-    manager.max_viewing = int(entry.options.get(CONF_MAX_VIEWING, DEFAULT_MAX_VIEWING))
+    options = shared_options(hass, entry)
+    manager.api_listen = options.get(CONF_API_LISTEN, DEFAULT_API_LISTEN)
+    manager.rtsp_listen = options.get(CONF_RTSP_LISTEN, DEFAULT_RTSP_LISTEN)
+    manager.webrtc_listen = options.get(CONF_WEBRTC_LISTEN, DEFAULT_WEBRTC_LISTEN)
+    manager.max_viewing = int(options.get(CONF_MAX_VIEWING, DEFAULT_MAX_VIEWING))
 
     gateway_id = f"gateway_{entry.data[CONF_GATEWAY_DID]}"
     # The cameras hang off the gateway (`via_device`), so the gateway has to
@@ -203,7 +205,23 @@ async def async_remove_entry(hass: HomeAssistant, entry: Ec2ConfigEntry) -> None
 
 
 async def _async_update_listener(hass: HomeAssistant, entry: Ec2ConfigEntry) -> None:
-    """Re-render the go2rtc config when options change."""
+    """Re-render the go2rtc config when options change.
+
+    The options are about the one go2rtc, so every gateway gets the same ones.
+    Otherwise the gateway that happens to be set up last would decide after a
+    restart.
+    """
+    copied = hass.data.setdefault(DOMAIN, {}).setdefault("options_copied", set())
+    if entry.entry_id in copied:
+        # From another gateway, whose reload has taken care of go2rtc.
+        copied.discard(entry.entry_id)
+        return
+    for other in hass.config_entries.async_entries(DOMAIN):
+        if not entry.options or dict(other.options) == dict(entry.options):
+            continue
+        if other.state is ConfigEntryState.LOADED:
+            copied.add(other.entry_id)
+        hass.config_entries.async_update_entry(other, options=dict(entry.options))
     await hass.config_entries.async_reload(entry.entry_id)
 
 

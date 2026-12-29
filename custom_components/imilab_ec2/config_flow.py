@@ -75,6 +75,7 @@ from .const import (
     DOMAIN,
 )
 from .discovery import discover
+from .go2rtc_manager import shared_options
 from .miio import CameraInfo, MiioError, MiioGateway
 from .xiaomi_cloud import (
     CaptchaRequired,
@@ -791,7 +792,7 @@ class Ec2OptionsFlow(OptionsFlow):
             CONF_RTSP_LISTEN: DEFAULT_RTSP_LISTEN,
             CONF_API_LISTEN: DEFAULT_API_LISTEN,
             CONF_WEBRTC_LISTEN: DEFAULT_WEBRTC_LISTEN,
-            **self.config_entry.options,
+            **shared_options(self.hass, self.config_entry),
         }
         if user_input is not None:
             ports = [_port_of(user_input[key]) for key in listens]
