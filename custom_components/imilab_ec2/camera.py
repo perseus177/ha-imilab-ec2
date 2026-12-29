@@ -293,7 +293,7 @@ class Ec2Camera(CoordinatorEntity[Ec2Coordinator], Camera):
         dropped with it, and the viewer's connection a second later had to
         redial -- 5-8 s even for an awake camera, still over the limit.
         """
-        has_media, _ = await self._async_stream_state()
+        has_media, *_ = await self._async_stream_state()
         if has_media:
             return
         if self._hold_task is None or self._hold_task.done():
@@ -301,7 +301,7 @@ class Ec2Camera(CoordinatorEntity[Ec2Coordinator], Camera):
         started = time.monotonic()
         while time.monotonic() - started < WAKE_TIMEOUT:
             await asyncio.sleep(0.5)
-            has_media, _ = await self._async_stream_state()
+            has_media, *_ = await self._async_stream_state()
             if has_media:
                 _LOGGER.debug(
                     "Camera %s awake in %.1f s",
@@ -346,7 +346,7 @@ class Ec2Camera(CoordinatorEntity[Ec2Coordinator], Camera):
                         break
                     if now - checked > 2:
                         checked = now
-                        _, consumers = await self._async_stream_state()
+                        _, consumers, _ = await self._async_stream_state()
                         # Ourselves plus at least one more: hand over.
                         if consumers > 1:
                             _LOGGER.debug(
@@ -428,12 +428,19 @@ class Ec2Camera(CoordinatorEntity[Ec2Coordinator], Camera):
         producer's existence proves nothing; it has to carry media, and a
         consumer other than us has to be attached -- or our frame request
         would be the thing that starts the stream and wakes the camera.
-        """
-        has_media, consumers = await self._async_stream_state()
-        return has_media and consumers > 0
 
-    async def _async_stream_state(self) -> tuple[bool, int]:
-        """(producer carries media, number of consumers) for our stream."""
+        After the time limit the viewers get a picture that says so. That is no
+        picture of the camera.
+        """
+        has_media, consumers, stand_in = await self._async_stream_state()
+        return has_media and consumers > 0 and not stand_in
+
+    async def _async_stream_state(self) -> tuple[bool, int, bool]:
+        """State of our stream in go2rtc.
+
+        Whether the producer carries media, the number of consumers, and whether
+        they get a stand-in instead of the camera.
+        """
         port = self._data.go2rtc.api_listen.rsplit(":", 1)[-1]
         url = f"http://127.0.0.1:{port}/api/streams?src={self._stream.name}"
         session = async_get_clientsession(self.hass)
@@ -441,15 +448,19 @@ class Ec2Camera(CoordinatorEntity[Ec2Coordinator], Camera):
             timeout = aiohttp.ClientTimeout(total=5)
             async with session.get(url, timeout=timeout) as response:
                 if response.status != 200:
-                    return False, 0
+                    return False, 0, False
                 payload = await response.json(content_type=None)
         except (aiohttp.ClientError, TimeoutError, ValueError):
-            return False, 0
+            return False, 0, False
         if not isinstance(payload, dict):
-            return False, 0
+            return False, 0, False
         producers = payload.get("producers") or []
         has_media = any(
             isinstance(producer, dict) and producer.get("medias")
             for producer in producers
         )
-        return has_media, len(payload.get("consumers") or [])
+        stand_in = any(
+            isinstance(producer, dict) and producer.get("format_name") == "standin"
+            for producer in producers
+        )
+        return has_media, len(payload.get("consumers") or []), stand_in

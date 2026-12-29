@@ -58,7 +58,7 @@ _LOGGER = logging.getLogger(__name__)
 
 # Our own release, not AlexxIT's. Pinned on purpose.
 RELEASE_REPO = "perseus177/ha-imilab-ec2"
-BINARY_VERSION = "1.9.14-ec2.13"
+BINARY_VERSION = "1.9.14-ec2.14"
 DOWNLOAD_TIMEOUT = 300
 # go2rtc output kept in memory for the diagnostics download and for the
 # post-mortem logged when the process dies.
@@ -382,6 +382,9 @@ class Go2rtcManager:
             "xiaomi_battery": {
                 "linger": LINGER_SECONDS,
                 "max": self.max_viewing * 60,
+                # Of the picture that says the time is up. English if there is
+                # none in this language.
+                "language": self._hass.config.language.split("-")[0],
             },
             "streams": {spec.name: spec.url for spec in streams},
         }

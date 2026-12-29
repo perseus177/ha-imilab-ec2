@@ -137,12 +137,13 @@ _PAUSE = re.compile(
     r"xiaomi: pause did=(?P<did>\S*) mac=(?P<mac>\S*) for=(?P<seconds>\d+)s "
     r"failures=(?P<failures>\d+)"
 )
-# One viewing has reached its time limit; the stream is ended for everybody.
+# One viewing has reached its time limit. The camera is stopped, and the viewers
+# get a picture that says so.
 _LIMIT = re.compile(
     r"xiaomi: limit did=(?P<did>\S*) mac=(?P<mac>\S*) after=(?P<seconds>\d+)s"
 )
-# A viewer left open has asked for the camera again after the time limit. It stays
-# off until nobody has asked for this long, or longer when players ask rarely.
+# A player has asked for the camera after the time limit, sooner than a person
+# would close the picture and open it again.
 _HOLD = re.compile(
     r"xiaomi: hold did=(?P<did>\S*) mac=(?P<mac>\S*) quiet=(?P<seconds>\d+)s"
 )

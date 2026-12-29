@@ -4,10 +4,10 @@ Closing the picture is not always enough: the connection of the viewer, and with
 it the camera, can go on for hours after that. Press "Stop stream" from an
 automation when the viewing is over.
 
-After the time limit the camera stays off while anybody keeps asking for it,
-because a player that was left open can't be told from a person. "Allow viewing"
-is how a person says so. While the camera is running it starts the time limit
-again, so that somebody who joins late gets as much of it as the first viewer.
+After the time limit the camera stays off, and its viewers get a picture that
+says so. "Allow viewing" gives them the video back. While the camera is running it
+starts the time limit again, so that somebody who joins late gets as much of it as
+the first viewer.
 """
 
 from __future__ import annotations

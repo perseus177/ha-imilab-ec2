@@ -250,17 +250,17 @@ button ends the pause at once, for example after charging the camera.
 can outlive the picture: one camera went on streaming for 74 minutes after its
 card had been hidden, with nobody watching. This guards against it:
 
-* **A time limit.** A stream is ended for everybody after 5 minutes, external
-  players such as Kodi included. Change it under **Configure** on the integration
-  entry; 0 turns it off. A player that was left open keeps asking for the
-  stream, so the camera then stays off until nobody has asked for two minutes (up
-  to five for a player that asks rarely).
-* **The *Allow viewing* button** of each camera ends that wait at once. Press it
-  to go on watching; without it, close the camera and leave it alone for the two
-  minutes, because every attempt starts them again. While the camera is running,
-  the button starts the time limit again. If a switch shows your camera card, press
-  the button from an automation when the switch turns on. Do not press it from
-  anything that runs by itself, or the time limit protects nothing.
+* **A time limit.** The camera is stopped after 5 minutes, for everybody and for
+  external players such as Kodi as well. Change it under **Configure** on the
+  integration entry; 0 turns it off. The players stay connected and show a message
+  that the time is up, in English or Slovak. It does not use the battery, however
+  long it is left open. To go on watching, close the picture for a moment and open
+  it again.
+* **The *Allow viewing* button** of each camera brings the video back without
+  closing the picture. While the camera is running, it starts the time limit again.
+  If a switch shows your camera card, press the button from an automation when the
+  switch turns on. Do not press it from anything that runs by itself, or the time
+  limit protects nothing.
 * **The *Stop stream* button** of each camera ends all its streams at once. If a
   switch shows and hides the camera card, press the button when it turns off:
 

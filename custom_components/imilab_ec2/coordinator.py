@@ -483,20 +483,19 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
             self.async_update_listeners()
             return
         if event.kind == "limit":
-            health.paused_until = now + timedelta(minutes=1)
+            # No fixed time, it depends on when the viewers close the picture.
+            health.paused_until = None
             self._note(
                 f"{name}: stream ended, it reached the limit of "
-                f"{(event.after or 0) / 60:.0f} min"
+                f"{(event.after or 0) / 60:.0f} min; viewers are told so"
             )
             self.async_update_listeners()
             return
         if event.kind == "hold":
-            # No fixed time any more, it depends on when the viewer gives up.
             health.paused_until = None
             self._note(
-                f"{name}: a viewer left open keeps asking for the stream, the "
-                f"camera stays off until nobody has asked for "
-                f"{(event.after or 0) / 60:.0f} min"
+                f"{name}: a player came back by itself after the limit, the "
+                f"camera stays off and the player is told that the time is up"
             )
             self.async_update_listeners()
             return
