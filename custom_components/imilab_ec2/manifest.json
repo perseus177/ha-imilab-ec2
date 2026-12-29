@@ -6,12 +6,14 @@
   ],
   "config_flow": true,
   "dependencies": [
-    "ffmpeg"
+    "ffmpeg",
+    "frontend",
+    "http"
   ],
   "documentation": "https://github.com/perseus177/ha-imilab-ec2",
   "integration_type": "hub",
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/perseus177/ha-imilab-ec2/issues",
   "requirements": [],
-  "version": "0.7.23"
+  "version": "0.8.0"
 }

@@ -5,7 +5,8 @@ Home Assistant integration for **IMILAB / Mijia EC2** battery cameras
 
 These cameras have **no RTSP and no ONVIF**. Video only ever leaves them over a
 proprietary P2P protocol (TUTK) to their own gateway. This integration brings
-them into Home Assistant as ordinary camera entities.
+them into Home Assistant as ordinary camera entities, and keeps the
+[clips they record on motion](#motion-clips) if you like.
 
 ## How it works
 
@@ -176,8 +177,8 @@ to the media folder of Home Assistant.
     <media folder>/imilab_ec2/<gateway>/2026-12-29/21-23-20.mp4
     <media folder>/imilab_ec2/<gateway>/2026-12-29/21-23-20.jpg
 
-- Find them under *Media*, or point any dashboard card at them that shows a media
-  folder.
+- Watch them with the [card](#a-card-for-the-clips) that comes with the integration,
+  or under *Media*.
 - A clip arrives a minute or two after the motion. It is named after the moment
   the video starts, which is about half a minute before the time of the motion
   that the sensor shows.
@@ -191,6 +192,35 @@ to the media folder of Home Assistant.
 - With several cameras on one gateway, the clips of all of them are in one folder.
   The cloud does not say which camera it was.
 - It is off by default. Turning it off again keeps what has been saved.
+
+### A card for the clips
+
+The integration brings a dashboard card along: a list of the motions with their
+photos, the newest first. A click opens the photo, and a button below it plays the
+clip. Nothing has to be installed for it. Add a *Manual* card to a dashboard:
+
+```yaml
+type: custom:imilab-ec2-clips-card
+```
+
+These options are there if you need them:
+
+```yaml
+type: custom:imilab-ec2-clips-card
+title: Motion
+number_of_events: 10      # shown at first; a button below the list shows more
+cameras:                  # only these, under these names
+  - folder: balcony       # the folder in the media folder, see above
+    name: Balcony
+media_dir: local          # if your media folder has another name in media_dirs
+```
+
+- New clips show up by themselves, within half a minute of being saved.
+- The cameras record a plain picture. The card writes the date and time over it, a
+  few seconds more or less; they are subtitles, so the player can turn them off.
+- After an update of the integration, reload the page without the cache (Ctrl+F5).
+  In the app, use *Reset frontend cache* in the debugging settings if the card is
+  missing.
 
 ## Internet outages
 
