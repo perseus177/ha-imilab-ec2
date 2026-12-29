@@ -17,11 +17,11 @@ on:
       go2rtc_ref:
         description: Commit or branch of the patched go2rtc fork to build
         required: true
-        default: 142a357452ccd6cfce86a4a583e2753fdb268507
+        default: c06978b8052355f824c1225809ccff5947429681
       version:
         description: Release version (tag becomes go2rtc-<version>)
         required: true
-        default: 1.9.14-ec2.12
+        default: 1.9.14-ec2.13
       prerelease:
         # Default true on purpose. HACS lists a repository's releases as the
         # versions of the *integration* a user can install, and a binary
