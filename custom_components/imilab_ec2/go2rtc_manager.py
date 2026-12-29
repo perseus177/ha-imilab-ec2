@@ -59,7 +59,7 @@ _LOGGER = logging.getLogger(__name__)
 
 # Our own release, not AlexxIT's. Pinned on purpose.
 RELEASE_REPO = "perseus177/ha-imilab-ec2"
-BINARY_VERSION = "1.9.14-ec2.16"
+BINARY_VERSION = "1.9.14-ec2.17"
 DOWNLOAD_TIMEOUT = 300
 # go2rtc output kept in memory for the diagnostics download and for the
 # post-mortem logged when the process dies.
@@ -643,9 +643,10 @@ class Go2rtcManager:
         async_dispatcher_send(self._hass, SIGNAL_P2P, did)
 
     async def async_stop_camera(self, mac: str, *, keep_players: bool = False) -> int:
-        """End every stream of a camera; returns how many were running.
+        """Stop a camera; returns how many of its streams were running.
 
-        With keep_players, external players such as Kodi may go on.
+        The viewers get a message instead. With keep_players, the camera goes on
+        if external players such as Kodi are among them.
         """
         extra = {"keep": "players"} if keep_players else {}
         reply = await self._async_camera_command("stop", mac, **extra)

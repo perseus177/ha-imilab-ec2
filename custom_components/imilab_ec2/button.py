@@ -55,7 +55,7 @@ class Ec2CameraButton(ButtonEntity):
 
 
 class Ec2StopStreamButton(Ec2CameraButton):
-    """Ends the streams of one camera, whoever watches them."""
+    """Stops one camera, whoever watches it."""
 
     _attr_translation_key = "stop_stream"
 

@@ -183,7 +183,7 @@
   "services": {
     "stop_stream": {
       "name": "Stop stream",
-      "description": "Ends the streams of a camera, so that it can go back to sleep.",
+      "description": "Stops a camera, so that it can go back to sleep. The viewers see a message instead.",
       "fields": {
         "keep_players": {
           "name": "Keep external players",

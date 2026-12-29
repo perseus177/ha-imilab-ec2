@@ -257,12 +257,14 @@ card had been hidden, with nobody watching. This guards against it:
   long it is left open. To go on watching, close the picture for a moment and open
   it again.
 * **The *Allow viewing* button** of each camera brings the video back without
-  closing the picture. While the camera is running, it starts the time limit again.
-  If a switch shows your camera card, press the button from an automation when the
-  switch turns on. Do not press it from anything that runs by itself, or the time
-  limit protects nothing.
-* **The *Stop stream* button** of each camera ends all its streams at once. If a
-  switch shows and hides the camera card, press the button when it turns off:
+  closing the picture. The camera needs a few seconds to wake up, and the message
+  says so meanwhile. While the camera is running, the button starts the time limit
+  again. If a switch shows your camera card, press the button from an automation
+  when the switch turns on. Do not press it from anything that runs by itself, or
+  the time limit protects nothing.
+* **The *Stop stream* button** of each camera stops it at once. Whoever is still
+  watching gets a message instead of the picture. If a switch shows and hides the
+  camera card, press the button when it turns off:
 
   ```yaml
   triggers:
