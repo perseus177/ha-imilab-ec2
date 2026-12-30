@@ -359,6 +359,7 @@ gateway's miio token.
 triggers:
   - trigger: state
     entity_id: binary_sensor.balcony_camera_answers
+    from: "on"          # once, and not again after a restart
     to: "off"
 actions:
   - action: notify.mobile_app_phone

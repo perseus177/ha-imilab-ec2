@@ -54,7 +54,9 @@ class Alive:
         self._task: asyncio.Task[None] | None = None
         self._misses: dict[str, int] = {}
         self._ask_at: dict[str, datetime] = {}
-        self._state: dict[str, bool] = {}
+        # Kept over a restart: whoever is told when a camera dies must not be told
+        # again because Home Assistant has started.
+        self._state = coordinator.journal.answers
         self.asked = 0
 
     def state(self, slug: str) -> bool | None:
@@ -120,6 +122,7 @@ class Alive:
         if before is alive:
             return
         self._state[slug] = alive
+        self._coordinator.journal.save()
         name = self._coordinator.name_for(slug)
         if not alive:
             text = (

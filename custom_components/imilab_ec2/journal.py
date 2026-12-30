@@ -54,6 +54,8 @@ class Journal:
         self.card_done: set[int] = set()
         self.card_filled: set[int] = set()
         self.card_from = 0
+        # Whether each camera answered the last time.
+        self.answers: dict[str, bool] = {}
 
     async def async_load(self) -> None:
         data = await self._store.async_load() if self._store else None
@@ -76,6 +78,7 @@ class Journal:
         self.card_done = set(data.get("card_done", []))
         self.card_filled = set(data.get("card_filled", []))
         self.card_from = data.get("card_from", 0)
+        self.answers = dict(data.get("answers", {}))
 
     def add(self, text: str) -> None:
         self.lines.append(f"{dt_util.now():%Y-%m-%d %H:%M:%S} {text}")
@@ -101,4 +104,5 @@ class Journal:
             "card_done": sorted(self.card_done),
             "card_filled": sorted(self.card_filled),
             "card_from": self.card_from,
+            "answers": dict(self.answers),
         }
