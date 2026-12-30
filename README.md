@@ -346,12 +346,13 @@ the same at INFO level (`P2P key rotated ... was in use for between ...`).
   A camera that is off or flat keeps showing its last value. The attribute
   `may_be_outdated` tells when that is most likely the case, and
   `level_unchanged_since` when the level last moved.
-* **The camera itself can be asked for its level.** Its answer is the level at that
-  moment, and the attribute `read_from_camera_at` of the battery sensor says when it
-  last gave one. It is asked when it has been silent for an hour and when it has just
-  started to send video, which costs nothing. For regular readings set *Hours between
-  battery readings* under **Configure**; every question wakes the camera for a second
-  or two, so the default is not to.
+* **So the camera itself is asked for its level, once an hour.** Its answer is the
+  level at that moment, and the attribute `read_from_camera_at` of the battery sensor
+  says when it last gave one. A question wakes the camera for about two seconds, some
+  50 seconds a day. Change how often under **Configure**, *Hours between battery
+  readings*; 0 turns the regular readings off. A camera is then asked only when it has
+  been silent for an hour, and when it has just started to send video, which costs
+  nothing.
 * **The *Low battery* sensor is quicker.** The camera reports a low battery at once,
   whatever level is shown, and the integration looks for that every ten minutes. The
   sensor stays on until the camera has been on its charger. With several cameras on

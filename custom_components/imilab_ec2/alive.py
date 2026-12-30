@@ -11,7 +11,8 @@ asked only
 
 * when nothing else has been heard from it for an hour,
 * when it has just started to send video, which costs nothing, and
-* every so many hours, if the owner wants regular battery readings.
+* every hour for a battery reading, unless the owner has set another interval or
+  turned that off.
 """
 
 from __future__ import annotations
