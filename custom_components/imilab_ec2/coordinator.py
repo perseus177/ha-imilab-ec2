@@ -33,6 +33,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
+from .alive import Alive
 from .backfill import Backfill
 from .battery import LOW, BatteryRecord
 from .card import SdCard
@@ -101,6 +102,8 @@ class Ec2RuntimeData:
     # The SD card in the gateway, by the slug of the camera it is asked about.
     cards: dict[str, SdCard] = field(default_factory=dict)
     backfill: Backfill | None = None
+    # Notices when a camera is gone.
+    alive: Alive | None = None
 
 
 def static_camera(mac: str, name: str) -> CameraInfo:
@@ -376,6 +379,11 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
         if before is None or moment > before:
             self.journal.heard[slug] = moment
             self.journal.save()
+
+    @callback
+    def async_heard(self, slug: str) -> None:
+        """The camera has just answered."""
+        self._heard(slug, dt_util.utcnow())
 
     def last_heard(self, slug: str, cameras: int | None = None) -> datetime | None:
         """When the camera last showed a sign of life of its own.

@@ -1,4 +1,4 @@
-"""Whether a camera is on its charger, and whether it should be."""
+"""Whether a camera answers, is on its charger, and should be there."""
 
 from __future__ import annotations
 
@@ -27,12 +27,12 @@ async def async_setup_entry(
     async_add_entities(
         sensor(data, slug)
         for slug in data.coordinator.data
-        for sensor in (Ec2ChargingSensor, Ec2LowBatterySensor)
+        for sensor in (Ec2ChargingSensor, Ec2LowBatterySensor, Ec2AnswersSensor)
     )
 
 
-class Ec2BatterySensor(CoordinatorEntity[Ec2Coordinator], BinarySensorEntity):
-    """Something about the battery of one camera."""
+class Ec2CameraBinarySensor(CoordinatorEntity[Ec2Coordinator], BinarySensorEntity):
+    """Something a camera is or is not."""
 
     _attr_has_entity_name = True
     _key: str
@@ -50,7 +50,7 @@ class Ec2BatterySensor(CoordinatorEntity[Ec2Coordinator], BinarySensorEntity):
         )
 
 
-class Ec2ChargingSensor(Ec2BatterySensor):
+class Ec2ChargingSensor(Ec2CameraBinarySensor):
     """On while the camera is on its charger, a full battery included.
 
     Unknown for a camera nobody has heard from in days: the gateway goes on
@@ -69,7 +69,7 @@ class Ec2ChargingSensor(Ec2BatterySensor):
         return camera.charging
 
 
-class Ec2LowBatterySensor(Ec2BatterySensor):
+class Ec2LowBatterySensor(Ec2CameraBinarySensor):
     """On from the moment the camera reports a low battery until it is charged.
 
     The camera says so at once, while its level can be hours or weeks old.
@@ -91,3 +91,19 @@ class Ec2LowBatterySensor(Ec2BatterySensor):
         if len(self.coordinator.data) != 1:
             return {}
         return {"last_reported": self.coordinator.last_low_battery}
+
+
+class Ec2AnswersSensor(Ec2CameraBinarySensor):
+    """Off when the camera is dead, although the gateway goes on listing it."""
+
+    _attr_device_class = BinarySensorDeviceClass.CONNECTIVITY
+    _attr_translation_key = "answers"
+    _key = "answers"
+
+    @property
+    def is_on(self) -> bool | None:
+        return self._data.alive.state(self._slug) if self._data.alive else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {"last_sign_of_life": self.coordinator.last_heard(self._slug)}

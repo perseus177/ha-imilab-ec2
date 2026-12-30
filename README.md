@@ -346,6 +346,27 @@ the same at INFO level (`P2P key rotated ... was in use for between ...`).
   is full, may be half an hour late, and is unknown for a camera nobody has heard
   from in two days.
 
+## When a camera is gone
+
+The gateway does not say when it loses a camera; it goes on listing it with the last
+battery level. The *Answers* sensor tells: it turns off when the camera is off,
+discharged, frozen or out of reach. If nothing has been heard from a camera for an
+hour, it is asked whether it is there, and once more ten minutes later before the
+sensor turns off. Being asked wakes the camera for a second or two. This needs the
+gateway's miio token.
+
+```yaml
+triggers:
+  - trigger: state
+    entity_id: binary_sensor.balcony_camera_answers
+    to: "off"
+actions:
+  - action: notify.mobile_app_phone
+    data:
+      title: The balcony camera does not answer
+      message: Turn it off and on with its button, or charge it.
+```
+
 ## When a stream does not start
 
 Every failure is written to the Home Assistant log as a warning that says what

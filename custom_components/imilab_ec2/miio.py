@@ -34,7 +34,7 @@ ATTEMPTS = 3
 
 # Methods the gateway does NOT implement -- it simply never answers, so a probe
 # costs a full timeout. Recorded here so nobody re-discovers them the hard way:
-# get_camera_prop, get_prop, get_device_prop, get_properties, get_device_list,
+# get_prop, get_device_prop, get_properties, get_device_list,
 # get_ipc_list, get_sub_device_list, get_camera_info, get_hub_info.
 
 

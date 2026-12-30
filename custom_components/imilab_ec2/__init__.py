@@ -21,6 +21,7 @@ from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
 
+from .alive import Alive
 from .auth import TokenRenewer
 from .backfill import Backfill
 from .card import SdCard
@@ -217,6 +218,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: Ec2ConfigEntry) -> bool:
         entry.async_on_unload(card.async_cancel)
     backfill = Backfill(hass, entry, coordinator, recordings, cards)
     entry.runtime_data.backfill = backfill
+    alive = Alive(hass, entry, coordinator, gateway)
+    entry.runtime_data.alive = alive
 
     # Before go2rtc starts, so that no stream event is missed.
     entry.async_on_unload(
@@ -263,8 +266,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: Ec2ConfigEntry) -> bool:
     entry.async_on_unload(coordinator.async_add_listener(recordings.async_check))
     entry.async_on_unload(coordinator.async_add_listener(people.async_check))
     entry.async_on_unload(coordinator.async_add_listener(backfill.async_check))
+    entry.async_on_unload(coordinator.async_add_listener(alive.async_check))
     recordings.async_check()
     people.async_check()
+    alive.async_check()
     return True
 
 

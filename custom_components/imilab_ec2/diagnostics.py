@@ -89,6 +89,7 @@ async def async_get_config_entry_diagnostics(
     data["clips"] = runtime.recordings.diagnostics() if runtime.recordings else None
     data["people"] = runtime.people.diagnostics() if runtime.people else None
     data["backfill"] = runtime.backfill.diagnostics() if runtime.backfill else None
+    data["alive"] = runtime.alive.diagnostics() if runtime.alive else None
     data["settings"] = coordinator.settings.diagnostics()
     data["go2rtc"] = {
         "pid": manager.pid,

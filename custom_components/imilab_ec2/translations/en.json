@@ -136,6 +136,9 @@
     "binary_sensor": {
       "low_battery": {
         "name": "Low battery"
+      },
+      "answers": {
+        "name": "Answers"
       }
     },
     "button": {
