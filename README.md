@@ -346,6 +346,12 @@ the same at INFO level (`P2P key rotated ... was in use for between ...`).
   A camera that is off or flat keeps showing its last value. The attribute
   `may_be_outdated` tells when that is most likely the case, and
   `level_unchanged_since` when the level last moved.
+* **The camera itself can be asked for its level.** Its answer is the level at that
+  moment, and the attribute `read_from_camera_at` of the battery sensor says when it
+  last gave one. It is asked when it has been silent for an hour and when it has just
+  started to send video, which costs nothing. For regular readings set *Hours between
+  battery readings* under **Configure**; every question wakes the camera for a second
+  or two, so the default is not to.
 * **The *Low battery* sensor is quicker.** The camera reports a low battery at once,
   whatever level is shown, and the integration looks for that every ten minutes. The
   sensor stays on until the camera has been on its charger. With several cameras on
@@ -362,6 +368,14 @@ discharged, frozen or out of reach. If nothing has been heard from a camera for 
 hour, it is asked whether it is there, and once more ten minutes later before the
 sensor changes. Being asked wakes the camera for a second or two. This needs the
 gateway's miio token.
+
+**What was it like before it went?** The diary in the diagnostics (`journal`) says
+what the camera last told: when it was last heard from, its battery level and whether
+the camera said so itself or the gateway had it from before, its Wi-Fi level, the last
+motion and the last video. The diagnostics also have the `readings` of each camera: its
+battery, charging state and Wi-Fi with their times, the last 1000 of them. A level that
+fell before the silence points at the battery; a full one at a camera that hangs or
+has lost its gateway.
 
 The attribute `last_checked` says when that was last known, and `offline_since` when
 the camera was first found to be gone. The *Status* of the gateway has both as well.

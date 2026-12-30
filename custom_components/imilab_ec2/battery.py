@@ -34,11 +34,25 @@ class BatteryRecord:
     charging_since: datetime | None = None
     # When the camera reported a low battery, unless it was charged after that.
     low_since: datetime | None = None
+    # When the camera itself last said its level, in answer to a question. What
+    # the gateway shows in between is what it was told at some earlier time.
+    asked_at: datetime | None = None
 
-    def read(self, level: int | None, charging: bool | None, now: datetime) -> bool:
-        """Take in what the gateway shows; returns whether anything changed."""
+    def read(
+        self,
+        level: int | None,
+        charging: bool | None,
+        now: datetime,
+        asked: bool = False,
+    ) -> bool:
+        """Take in a level; returns whether anything changed.
+
+        `asked` says that the camera has just told it, not the gateway.
+        """
         before = asdict(self)
         if level is not None:
+            if asked:
+                self.asked_at = now
             if self.level is not None and level != self.level:
                 self.level_since = now
                 if level > self.level:
@@ -89,7 +103,7 @@ class BatteryRecord:
     def load(cls, data: dict[str, Any]) -> BatteryRecord:
         """Undo dump."""
         record = cls(level=data.get("level"))
-        for key in ("level_since", "charging_since", "low_since"):
+        for key in ("level_since", "charging_since", "low_since", "asked_at"):
             if moment := data.get(key):
                 setattr(record, key, datetime.fromisoformat(moment))
         return record

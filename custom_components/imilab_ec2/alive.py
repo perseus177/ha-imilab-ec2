@@ -1,18 +1,24 @@
-"""Finds out whether a camera is still there.
+"""Finds out whether a camera is still there, and how its battery is.
 
 The gateway does not say when it loses a camera. It goes on listing it with the
-last battery level it got, so a dead camera looks like one with nothing to see.
+last battery level it got, so a dead camera looks like one with nothing to see,
+and the level of a living one can be hours old.
 
 But one question the gateway passes on, `get_camera_prop`: a camera answers it
-within two seconds, asleep or not, and a dead one never does. As it wakes the
-camera for a moment, it is only asked when nothing else has been heard from it for
-an hour, and a camera that records motion is not asked at all.
+within two seconds, asleep or not, with its battery and its Wi-Fi as they are at
+that moment, and a dead one never does. As it wakes the camera for a moment, it is
+asked only
+
+* when nothing else has been heard from it for an hour,
+* when it has just started to send video, which costs nothing, and
+* every so many hours, if the owner wants regular battery readings.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -33,8 +39,25 @@ FRESH = timedelta(hours=1)
 # One question can get lost, so ask again before raising the alarm.
 SOON = timedelta(minutes=10)
 MISSES = 2
-# How often to look whether a dead camera is back.
+# How often to look whether a dead camera is back, and how often once it has been
+# gone for a few hours. One that is back says so by itself as well: its values in
+# the list of the gateway change.
 DEAD = timedelta(minutes=30)
+DEAD_CHECKS = 6
+DEAD_LATER = timedelta(hours=2)
+# A camera that sends video is awake, and asking it costs nothing. Once is enough
+# for somebody who opens and closes it a few times in a row.
+WATCHED = timedelta(minutes=10)
+
+
+def _span(length: timedelta) -> str:
+    """How long, in words a diary can do with."""
+    minutes = int(length.total_seconds() // 60)
+    days, minutes = divmod(minutes, 1440)
+    hours, minutes = divmod(minutes, 60)
+    if days:
+        return f"{days} d {hours} h"
+    return f"{hours} h {minutes} min" if hours else f"{minutes} min"
 
 
 class Alive:
@@ -46,19 +69,29 @@ class Alive:
         entry: ConfigEntry,
         coordinator: Ec2Coordinator,
         gateway: MiioGateway | None,
+        every: Callable[[], int] = lambda: 0,
     ) -> None:
         self._hass = hass
         self._entry = entry
         self._coordinator = coordinator
         self._gateway = gateway
+        # Hours between battery readings, 0 for none of its own.
+        self._every = every
         self._task: asyncio.Task[None] | None = None
         self._misses: dict[str, int] = {}
         self._ask_at: dict[str, datetime] = {}
         self._asked_at: dict[str, datetime] = {}
+        # When each camera was last asked, answered or not.
+        self._tried: dict[str, datetime] = {}
         # Kept over a restart: whoever is told when a camera dies must not be told
         # again because Home Assistant has started.
         self._state = coordinator.journal.answers
         self.asked = 0
+        coordinator.video_started = self.async_video_started
+        # A camera that was dead before the restart is not asked again at once.
+        for slug, alive in self._state.items():
+            if alive is False:
+                self._ask_at[slug] = dt_util.utcnow() + DEAD
 
     def state(self, slug: str) -> bool | None:
         """Whether the camera answers; None when that is not known."""
@@ -69,6 +102,19 @@ class Alive:
         moments = (self._asked_at.get(slug), self._coordinator.last_heard(slug))
         return max((moment for moment in moments if moment), default=None)
 
+    def _last_try(self, slug: str) -> datetime | None:
+        """When the camera last said how it is, or was last asked in vain."""
+        moments = (self._coordinator.battery(slug).asked_at, self._tried.get(slug))
+        return max((moment for moment in moments if moment), default=None)
+
+    def _reading_due(self, slug: str, now: datetime) -> bool:
+        """Whether it is time for a battery reading the owner has asked for."""
+        hours = self._every()
+        if not hours:
+            return False
+        tried = self._last_try(slug)
+        return tried is None or now - tried >= timedelta(hours=hours)
+
     @callback
     def async_check(self) -> None:
         """Ask those it is time to ask."""
@@ -76,15 +122,29 @@ class Alive:
         due = []
         for slug in self._coordinator.data or {}:
             heard = self._coordinator.last_heard(slug)
-            asked = self._ask_at.get(slug)
             if heard is not None and now - heard < FRESH:
                 self._set(slug, True)
-            elif asked is None or now >= asked:
+                if not self._reading_due(slug, now):
+                    continue
+            asked = self._ask_at.get(slug)
+            if asked is None or now >= asked:
                 due.append(slug)
-        if not due or self._gateway is None or (self._task and not self._task.done()):
+        self._ask(due)
+
+    @callback
+    def async_video_started(self, slug: str) -> None:
+        """The camera is awake, so it can say how its battery is for nothing."""
+        tried = self._last_try(slug)
+        if tried is None or dt_util.utcnow() - tried >= WATCHED:
+            self._ask([slug])
+
+    def _ask(self, slugs: list[str]) -> None:
+        if not slugs or self._gateway is None:
+            return
+        if self._task and not self._task.done():
             return
         self._task = self._entry.async_create_background_task(
-            self._hass, self._async_ask(due), f"{DOMAIN} alive {self._entry.title}"
+            self._hass, self._async_ask(slugs), f"{DOMAIN} alive {self._entry.title}"
         )
 
     async def _async_ask(self, slugs: list[str]) -> None:
@@ -94,14 +154,15 @@ class Alive:
             if camera is None:
                 continue
             self.asked += 1
+            self._tried[slug] = dt_util.utcnow()
             try:
-                await self._hass.async_add_executor_job(
+                answer = await self._hass.async_add_executor_job(
                     self._gateway.call, "get_camera_prop", [camera.mac, 0]
                 )
             except MiioError as err:
                 await self._async_missed(slug, err)
             else:
-                self._coordinator.async_heard(slug)
+                self._coordinator.async_camera_answered(slug, answer)
                 self._set(slug, True)
 
     async def _async_missed(self, slug: str, err: MiioError) -> None:
@@ -117,7 +178,8 @@ class Alive:
         self._misses[slug] = self._misses.get(slug, 0) + 1
         _LOGGER.debug("%s does not answer (%d): %s", slug, self._misses[slug], err)
         if self._misses[slug] >= MISSES:
-            self._ask_at[slug] = now + DEAD
+            later = self._misses[slug] >= MISSES + DEAD_CHECKS
+            self._ask_at[slug] = now + (DEAD_LATER if later else DEAD)
             self._set(slug, False)
 
     @callback
@@ -131,6 +193,7 @@ class Alive:
                 # Known from before the time was noted.
                 self._coordinator.journal.note_offline(slug, True)
             return
+        since = self._coordinator.journal.offline.get(slug)
         self._state[slug] = alive
         self._coordinator.journal.note_offline(slug, not alive)
         self._coordinator.journal.save()
@@ -141,10 +204,15 @@ class Alive:
                 "out of reach of the gateway. Turn it off and on with its button, and "
                 "charge it if that does not help"
             )
+            # What there is to tell a flat battery from a camera that hangs.
+            if known := self._coordinator.last_known(slug):
+                text += f". What is known: {known}"
             _LOGGER.warning(text)
             self._coordinator.journal.add(text)
         elif before is False:
             text = f"{name}: answers again"
+            if since is not None:
+                text += f" after {_span(dt_util.utcnow() - since)}"
             _LOGGER.info(text)
             self._coordinator.journal.add(text)
         # Not at once: this runs while the listeners are being told already.
@@ -155,4 +223,5 @@ class Alive:
             "answers": self._state,
             "missed": self._misses,
             "asked_since_start": self.asked,
+            "hours_between_battery_readings": self._every(),
         }

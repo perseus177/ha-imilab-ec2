@@ -27,6 +27,7 @@ from .backfill import Backfill
 from .card import SdCard
 from .const import (
     CONF_API_LISTEN,
+    CONF_BATTERY_CHECK,
     CONF_CAMERAS,
     CONF_COUNTRY,
     CONF_GATEWAY_DID,
@@ -40,6 +41,7 @@ from .const import (
     CONF_USER_ID,
     CONF_WEBRTC_LISTEN,
     DEFAULT_API_LISTEN,
+    DEFAULT_BATTERY_CHECK,
     DEFAULT_KEEP_CLIPS,
     DEFAULT_MAX_VIEWING,
     DEFAULT_RTSP_LISTEN,
@@ -221,7 +223,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: Ec2ConfigEntry) -> bool:
         entry.async_on_unload(card.async_cancel)
     backfill = Backfill(hass, entry, coordinator, recordings, cards)
     entry.runtime_data.backfill = backfill
-    alive = Alive(hass, entry, coordinator, gateway)
+    alive = Alive(
+        hass,
+        entry,
+        coordinator,
+        gateway,
+        every=lambda: int(
+            shared_options(hass, entry).get(CONF_BATTERY_CHECK, DEFAULT_BATTERY_CHECK)
+        ),
+    )
     entry.runtime_data.alive = alive
 
     # Before go2rtc starts, so that no stream event is missed.

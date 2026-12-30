@@ -756,11 +756,23 @@ class XiaomiCloud:
         except (aiohttp.ClientError, TimeoutError) as err:
             raise XiaomiCloudError(f"{url}: {err}") from err
 
-        if text.lstrip().startswith("{"):
-            # Errors come back as plain JSON rather than encrypted.
-            return json.loads(text)
-        decoded = _decrypt_rc4(self._signed_nonce(fields["_nonce"]), text)
-        return json.loads(decoded)
+        return self._read(url, text, fields["_nonce"])
+
+    def _read(self, url: str, text: str, nonce: str) -> Any:
+        """Decode a reply.
+
+        What is not from the cloud at all -- the page of a hotspot or of a proxy
+        that answers in its place -- is a failure of the cloud like any other. As
+        a ValueError it used to end the whole update, and with it the sensors that
+        do not need the cloud.
+        """
+        try:
+            if text.lstrip().startswith("{"):
+                # Errors come back as plain JSON rather than encrypted.
+                return json.loads(text)
+            return json.loads(_decrypt_rc4(self._signed_nonce(nonce), text))
+        except ValueError as err:
+            raise XiaomiCloudError(f"{url}: unreadable reply ({err})") from err
 
     async def async_last_event(
         self, country: str, did: str, since: int, key: str = "motion"

@@ -56,6 +56,7 @@ from homeassistant.helpers.selector import (
 
 from .const import (
     CONF_API_LISTEN,
+    CONF_BATTERY_CHECK,
     CONF_CAMERAS,
     CONF_GATEWAY_DID,
     CONF_GATEWAY_HOST,
@@ -70,6 +71,7 @@ from .const import (
     CONF_USERNAME,
     CONF_WEBRTC_LISTEN,
     DEFAULT_API_LISTEN,
+    DEFAULT_BATTERY_CHECK,
     DEFAULT_KEEP_CLIPS,
     DEFAULT_MAX_VIEWING,
     DEFAULT_RTSP_LISTEN,
@@ -792,6 +794,7 @@ class Ec2OptionsFlow(OptionsFlow):
         current: dict[str, Any] = {
             CONF_MAX_VIEWING: DEFAULT_MAX_VIEWING,
             CONF_KEEP_CLIPS: DEFAULT_KEEP_CLIPS,
+            CONF_BATTERY_CHECK: DEFAULT_BATTERY_CHECK,
             CONF_RTSP_LISTEN: DEFAULT_RTSP_LISTEN,
             CONF_API_LISTEN: DEFAULT_API_LISTEN,
             CONF_WEBRTC_LISTEN: DEFAULT_WEBRTC_LISTEN,
@@ -808,6 +811,7 @@ class Ec2OptionsFlow(OptionsFlow):
                     data={
                         CONF_MAX_VIEWING: user_input[CONF_MAX_VIEWING],
                         CONF_KEEP_CLIPS: user_input[CONF_KEEP_CLIPS],
+                        CONF_BATTERY_CHECK: user_input[CONF_BATTERY_CHECK],
                         **{key: user_input[key].strip() for key in listens},
                     }
                 )
@@ -823,6 +827,9 @@ class Ec2OptionsFlow(OptionsFlow):
                     vol.Required(
                         CONF_KEEP_CLIPS, default=current[CONF_KEEP_CLIPS]
                     ): vol.All(vol.Coerce(int), vol.Range(min=0, max=90)),
+                    vol.Required(
+                        CONF_BATTERY_CHECK, default=current[CONF_BATTERY_CHECK]
+                    ): vol.All(vol.Coerce(int), vol.Range(min=0, max=24)),
                     **{
                         vol.Required(key, default=current[key]): cv.string
                         for key in listens

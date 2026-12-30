@@ -21,7 +21,9 @@ from .const import DOMAIN
 
 STORE_VERSION = 1
 SAVE_DELAY = 30
-LINES = 400
+LINES = 1000
+# Readings of the battery and the Wi-Fi kept for each camera.
+READINGS = 1000
 
 
 def journal_store(hass: HomeAssistant, entry_id: str) -> Store[dict[str, Any]]:
@@ -58,6 +60,11 @@ class Journal:
         self.answers: dict[str, bool] = {}
         # Since when a camera, by its slug, or the gateway is known to be offline.
         self.offline: dict[str, datetime] = {}
+        # What is left to look at when a camera has gone silent: for each one its
+        # battery level, battery_status and Wi-Fi level with the time, and whether
+        # the camera said so itself at that moment ("camera") or the gateway showed
+        # what it had been told before ("gateway").
+        self.readings: dict[str, deque[list[Any]]] = {}
 
     async def async_load(self) -> None:
         data = await self._store.async_load() if self._store else None
@@ -84,6 +91,27 @@ class Journal:
         for name, moment in data.get("offline", {}).items():
             if (parsed := dt_util.parse_datetime(moment)) is not None:
                 self.offline[name] = parsed
+        for slug, items in data.get("readings", {}).items():
+            self.readings[slug] = deque(items, maxlen=READINGS)
+
+    def note_reading(
+        self,
+        slug: str,
+        level: int | None,
+        status: int | None,
+        wifi: int | None,
+        moment: datetime,
+        *,
+        asked: bool,
+    ) -> None:
+        """Keep a reading: every one of the camera's own, others when they differ."""
+        items = self.readings.setdefault(slug, deque(maxlen=READINGS))
+        values = [level, status, wifi]
+        if not asked and items and items[-1][1:4] == values:
+            return
+        source = "camera" if asked else "gateway"
+        items.append([moment.isoformat(timespec="seconds"), *values, source])
+        self.save()
 
     def note_offline(self, name: str, offline: bool) -> None:
         """Remember when something went offline, until it is back."""
@@ -119,4 +147,5 @@ class Journal:
             "card_from": self.card_from,
             "answers": dict(self.answers),
             "offline": {name: at.isoformat() for name, at in self.offline.items()},
+            "readings": {slug: list(items) for slug, items in self.readings.items()},
         }

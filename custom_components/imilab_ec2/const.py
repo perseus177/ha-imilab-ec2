@@ -47,6 +47,10 @@ DEFAULT_MAX_VIEWING: Final = 5
 # them at all, which is the default because they take up space.
 CONF_KEEP_CLIPS: Final = "keep_clips"
 DEFAULT_KEEP_CLIPS: Final = 0
+# Hours between two questions to a camera about its battery. 0 asks only a camera
+# nothing has been heard from. A question wakes the camera for a second or two.
+CONF_BATTERY_CHECK: Final = "battery_check"
+DEFAULT_BATTERY_CHECK: Final = 0
 # Seconds a camera keeps running after its last viewer. Kodi opens every stream
 # twice in a row, and this lets the second one join the first.
 LINGER_SECONDS: Final = 10

@@ -270,8 +270,8 @@ class Go2rtcManager:
         # and as the running process read them at start. go2rtc takes them only
         # from its config at start, so a change needs a restart; streams it
         # takes live.
-        self._config_access: tuple[set[str], dict[str, str], int] = (set(), {}, 0)
-        self._running_access: tuple[set[str], dict[str, str], int] = (set(), {}, 0)
+        self._config_access: tuple[Any, ...] = ()
+        self._running_access: tuple[Any, ...] = ()
 
     @property
     def pid(self) -> int | None:
@@ -387,7 +387,16 @@ class Go2rtcManager:
         passcodes: dict[str, str],
     ) -> None:
         """Render go2rtc.yaml from the entries we manage."""
-        self._config_access = (set(accounts), dict(passcodes), self.max_viewing)
+        # The ports as well: the process listens where it was told at its start,
+        # and with a second gateway nothing else restarts it.
+        self._config_access = (
+            set(accounts),
+            dict(passcodes),
+            self.max_viewing,
+            self.api_listen,
+            self.rtsp_listen,
+            self.webrtc_listen,
+        )
         config = {
             "api": {"listen": self.api_listen},
             "rtsp": {"listen": self.rtsp_listen},

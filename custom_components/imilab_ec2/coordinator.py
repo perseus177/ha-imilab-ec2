@@ -80,6 +80,13 @@ BOOT_JITTER = timedelta(minutes=5)
 HISTORY_TTL = 600
 
 
+def _as_level(value: Any) -> int | None:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
 def _local(moment: datetime | None) -> str | None:
     """A time for a log message, in Home Assistant's time zone."""
     return f"{dt_util.as_local(moment):%Y-%m-%d %H:%M}" if moment else None
@@ -307,6 +314,8 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
         self._ping_did: int | None = None
         # What became of the streams, per camera slug.
         self.streams: dict[str, StreamHealth] = {}
+        # Told when a camera has started to send video, by its slug.
+        self.video_started: Callable[[str], None] | None = None
         self._low_battery: set[str] = set()
         # The latest low battery report, whether it still matters or not.
         self.last_low_battery: datetime | None = None
@@ -387,6 +396,57 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
     def async_heard(self, slug: str) -> None:
         """The camera has just answered."""
         self._heard(slug, dt_util.utcnow())
+
+    @callback
+    def async_camera_answered(self, slug: str, answer: Any = None) -> None:
+        """The camera has just said how it is, in answer to `get_camera_prop`.
+
+        The list of the gateway shows what a camera told it at some earlier time,
+        the battery level up to hours ago. This comes from the camera now, and the
+        gateway takes it over into its list.
+        """
+        self._heard(slug, dt_util.utcnow())
+        before = (self.data or {}).get(slug)
+        raw = answer[0] if isinstance(answer, list) and answer else answer
+        if before is None or not isinstance(raw, dict):
+            return
+        # The answer names neither the camera nor everything the list has.
+        told = {key: value for key, value in raw.items() if value is not None}
+        camera = CameraInfo.from_dict(
+            {**asdict(before), **told, "mac": before.mac, "name": before.name}
+        )
+        if _as_level(raw.get("battery")) is None:
+            return  # not the answer of a camera
+        self._log_changes({slug: camera}, asked=True)
+        self.data[slug] = camera
+        self.async_update_listeners()
+
+    def last_known(self, slug: str) -> str:
+        """What a camera last said, for when it has gone silent."""
+        parts = []
+        if heard := _local(self.last_heard(slug)):
+            parts.append(f"last sign of life {heard}")
+        camera = (self.data or {}).get(slug)
+        if camera is not None and camera.battery is not None:
+            asked = _local(self.battery(slug).asked_at)
+            parts.append(
+                f"battery {camera.battery} % "
+                + (
+                    f"(the camera said so {asked})"
+                    if asked
+                    else "(as the gateway had it, possibly hours old)"
+                )
+            )
+            if camera.charging is not None:
+                parts.append("on its charger" if camera.charging else "not charging")
+            if camera.wifi is not None:
+                parts.append(f"Wi-Fi level {camera.wifi}")
+        # The event history belongs to the gateway, not to one of its cameras.
+        if len(self.data or {}) == 1 and self.last_motion:
+            parts.append(f"last motion {_local(self.last_motion)}")
+        if (health := self.streams.get(slug)) and health.opened_at:
+            parts.append(f"last video {_local(health.opened_at)}")
+        return ", ".join(parts)
 
     def last_heard(self, slug: str, cameras: int | None = None) -> datetime | None:
         """When the camera last showed a sign of life of its own.
@@ -523,12 +583,14 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
         self.gateway_checked = dt_util.utcnow()
         self.journal.note_offline(GATEWAY, state == GATEWAY_OFFLINE)
 
-    def _log_changes(self, cameras: dict[str, CameraInfo]) -> None:
+    def _log_changes(self, cameras: dict[str, CameraInfo], asked: bool = False) -> None:
         """Note every value that changed; warn once when a battery is low.
 
         Only two real readings are compared; a change between them can only come
-        from the camera, so it is a sign of life as well.
+        from the camera, so it is a sign of life as well. `asked` says that the
+        camera has just said so itself.
         """
+        now = dt_util.utcnow()
         for slug, camera in cameras.items():
             before = (self.data or {}).get(slug)
             changes = []
@@ -540,14 +602,23 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
                     if key not in ("mac", "name") and old[key] != new
                 ]
             if changes:
-                self._note(f"{self.name_for(slug)}: {', '.join(changes)}")
-                self._heard(slug, dt_util.utcnow())
+                # The Wi-Fi level moves all day; on its own it goes to the
+                # readings below, not into the diary.
+                if any(not change.startswith("wifi ") for change in changes):
+                    self._note(f"{self.name_for(slug)}: {', '.join(changes)}")
+                self._heard(slug, now)
             if camera.battery is None:
                 continue
-            if self.battery(slug).read(
-                camera.battery, camera.charging, dt_util.utcnow()
-            ):
+            if self.battery(slug).read(camera.battery, camera.charging, now, asked):
                 self.journal.save()
+            self.journal.note_reading(
+                slug,
+                camera.battery,
+                camera.battery_status,
+                camera.wifi,
+                now,
+                asked=asked,
+            )
             if camera.battery > LOW:
                 self._low_battery.discard(slug)
             elif slug not in self._low_battery:
@@ -618,6 +689,8 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
             # The gateway has just talked to the camera, see what it knows now.
             self._state_check_at = 0.0
             self.async_update_listeners()
+            if self.video_started is not None:
+                self.video_started(slug)
             return
 
         if (seconds := health.stopped(now)) is not None:

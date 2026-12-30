@@ -85,6 +85,9 @@ async def async_get_config_entry_diagnostics(
         slug: {**record.dump(), "may_be_outdated": coordinator.battery_outdated(slug)}
         for slug, record in coordinator.journal.batteries.items()
     }
+    data["readings"] = {
+        slug: list(items) for slug, items in coordinator.journal.readings.items()
+    }
     data["motion_history"] = await coordinator.async_motion_history()
     data["clips"] = runtime.recordings.diagnostics() if runtime.recordings else None
     data["people"] = runtime.people.diagnostics() if runtime.people else None

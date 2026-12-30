@@ -97,6 +97,8 @@ class Backfill:
         self._next_at = time.monotonic() + FIRST_PAUSE
         self._cloud_down = False
         self._attempts: dict[int, int] = {}
+        # Runs in a row that the card could not be read at all.
+        self._failures = 0
         self.saved = 0
         self.missing: int | None = None
         self.last_error: str | None = None
@@ -139,8 +141,12 @@ class Backfill:
         except (Go2rtcError, OSError) as err:
             _LOGGER.debug("%s: SD card: %s", self._entry.title, err)
             self.last_error = str(err) or type(err).__name__
+            # A card that cannot be read is not tried every five minutes for good.
+            self._failures += 1
+            pause = min(BUSY_PAUSE * 2 ** (self._failures - 1), INTERVAL)
         else:
             self.last_error = None
+            self._failures = 0
             pause = INTERVAL
         finally:
             self._next_at = time.monotonic() + pause
