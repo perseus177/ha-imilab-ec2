@@ -52,6 +52,7 @@ from .const import (
     GATEWAY_MODEL,
     LINGER_SECONDS,
     QUALITY_LABELS,
+    RENEW_SECONDS,
     STREAM_QUALITIES,
 )
 from .stream_health import is_viewer_echo, parse
@@ -60,7 +61,7 @@ _LOGGER = logging.getLogger(__name__)
 
 # Our own release, not AlexxIT's. Pinned on purpose.
 RELEASE_REPO = "perseus177/ha-imilab-ec2"
-BINARY_VERSION = "1.9.14-ec2.18"
+BINARY_VERSION = "1.9.14-ec2.19"
 DOWNLOAD_TIMEOUT = 300
 # go2rtc output kept in memory for the diagnostics download and for the
 # post-mortem logged when the process dies.
@@ -413,6 +414,9 @@ class Go2rtcManager:
             "xiaomi_battery": {
                 "linger": LINGER_SECONDS,
                 "max": self.max_viewing * 60,
+                # How often to fetch what a connection needs, so that the
+                # cameras still open when the internet goes down.
+                "renew": RENEW_SECONDS,
                 # Of the picture that says the time is up. English if there is
                 # none in this language.
                 "language": self._hass.config.language.split("-")[0],

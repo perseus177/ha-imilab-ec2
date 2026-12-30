@@ -291,7 +291,7 @@ as long as there is room: with 64 GB that can be years. Find it under *Media* >
   playing of a recording.
 - It costs no battery, only the gateway is asked.
 - It needs the internet in the same way as the live video: without it, it goes on for
-  about an hour (see [Internet outages](#internet-outages)). The gateway records in the
+  an hour and a half at most (see [Internet outages](#internet-outages)). The gateway records in the
   meantime, and you can look at it afterwards.
 
 **Gaps are filled from the card.** What does not get to the cloud, for example while
@@ -307,13 +307,21 @@ Every connection starts with a cloud call: the cloud signs the client key and
 the gateway admits only a signed client. The video itself flows over the LAN.
 Measured on a real gateway, that signature is **not single-use**: it keeps
 opening the camera until the gateway rotates its own key, which it does
-every so often (seen unchanged for 48 minutes, changed between days).
+after about an hour and a half.
 
-So the bundled go2rtc keeps the last credentials the cloud issued for each
-gateway and uses them when the cloud cannot be reached, and remembers them
-across restarts. Cameras therefore survive an internet outage for as long as
-the gateway keeps its key. They do **not** work without internet
-indefinitely; only the cloud can sign a new key.
+So the bundled go2rtc asks the cloud for fresh credentials every five minutes,
+whether anybody watches or not, and uses the last ones when the cloud cannot be
+reached. It costs the battery nothing: neither the camera nor the gateway is
+asked. The credentials are remembered across restarts.
+
+When the internet goes down, you can go on opening the cameras until the gateway
+rotates its key. That can be a few minutes or an hour and a half, depending on when
+it did so last. Whether a gateway without internet rotates its key at all is not
+known. The cameras do **not** work without internet indefinitely as far as we know;
+only the cloud can sign a new key.
+
+The battery, the state of the cameras and the settings come from the gateway over
+the LAN and do not need the internet.
 
 The gateway device has a diagnostic sensor **P2P key since**: the time the
 gateway started presenting its current key. Its history shows how often the

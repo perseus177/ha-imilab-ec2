@@ -50,6 +50,9 @@ DEFAULT_KEEP_CLIPS: Final = 0
 # Seconds a camera keeps running after its last viewer. Kodi opens every stream
 # twice in a row, and this lets the second one join the first.
 LINGER_SECONDS: Final = 10
+# Seconds between two requests to the cloud for the P2P credentials. It costs the
+# camera nothing, neither it nor the gateway is asked.
+RENEW_SECONDS: Final = 300
 
 # RTSP MUST stay reachable from the LAN: external players (Kodi via IPTV Simple)
 # pull the streams straight off this port. Binding it to localhost silently
