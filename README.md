@@ -358,7 +358,7 @@ gateway's miio token.
 ```yaml
 triggers:
   - trigger: state
-    entity_id: binary_sensor.balcony_camera_answers
+    entity_id: binary_sensor.balcony_camera_status
     from: "on"          # once, and not again after a restart
     to: "off"
 actions:
