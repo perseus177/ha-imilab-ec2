@@ -183,7 +183,11 @@ class Ec2Camera(CoordinatorEntity[Ec2Coordinator], Camera):
 
     @property
     def available(self) -> bool:
-        return super().available and self._camera is not None
+        return (
+            super().available
+            and self._camera is not None
+            and self._data.go2rtc.pid is not None
+        )
 
     @property
     def device_info(self) -> DeviceInfo:

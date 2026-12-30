@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -12,7 +13,6 @@ from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP, Platform
 from homeassistant.core import Event, HomeAssistant
-from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
@@ -64,6 +64,9 @@ from .recordings import Recordings
 from .xiaomi_cloud import XiaomiCloud
 
 _LOGGER = logging.getLogger(__name__)
+
+# Seconds between attempts to get go2rtc going; the last one repeats.
+GO2RTC_RETRIES = (60, 120, 300, 600)
 
 PLATFORMS = [
     Platform.BINARY_SENSOR,
@@ -232,7 +235,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: Ec2ConfigEntry) -> bool:
         """A fresh token is stored -- push it into go2rtc and reconnect."""
         await _async_rebuild_go2rtc(hass)
         await manager.async_stop()
-        await manager.async_start()
+        try:
+            await manager.async_start()
+        except Go2rtcError as err:
+            _LOGGER.warning("go2rtc did not start with the new token: %s", err)
 
     renewer = TokenRenewer(hass, entry, _async_after_renewal)
     entry.runtime_data.renewer = renewer
@@ -240,11 +246,22 @@ async def async_setup_entry(hass: HomeAssistant, entry: Ec2ConfigEntry) -> bool:
     manager.on_auth_failure = renewer.async_check
 
     try:
-        await manager.async_ensure_binary()
-        await _async_rebuild_go2rtc(hass)
-        await manager.async_start()
+        await _async_start_go2rtc(hass, manager)
     except Go2rtcError as err:
-        raise ConfigEntryNotReady(f"streaming backend unavailable: {err}") from err
+        # Only the video needs it. The battery, the state of the cameras and
+        # the settings come from the gateway, so they must not wait for a
+        # download that fails while the internet is down.
+        _LOGGER.warning(
+            "%s: no video for now, go2rtc did not start: %s. Everything else "
+            "works; trying again in the background",
+            entry.title,
+            err,
+        )
+        entry.async_create_background_task(
+            hass,
+            _async_keep_starting_go2rtc(hass, manager),
+            f"{DOMAIN} start go2rtc {entry.title}",
+        )
 
     # Catch a rotation before anybody notices the cameras are dark. A
     # coroutine function, not a lambda: Home Assistant runs a plain function
@@ -340,6 +357,30 @@ def _async_get_manager(hass: HomeAssistant) -> Go2rtcManager:
             EVENT_HOMEASSISTANT_STOP, _async_shutdown
         )
     return store["go2rtc"]
+
+
+async def _async_start_go2rtc(hass: HomeAssistant, manager: Go2rtcManager) -> None:
+    """Have go2rtc on disk, configured and running."""
+    await manager.async_ensure_binary()
+    await _async_rebuild_go2rtc(hass)
+    await manager.async_start()
+
+
+async def _async_keep_starting_go2rtc(
+    hass: HomeAssistant, manager: Go2rtcManager
+) -> None:
+    """Try until go2rtc runs."""
+    attempt = 0
+    while True:
+        await asyncio.sleep(GO2RTC_RETRIES[min(attempt, len(GO2RTC_RETRIES) - 1)])
+        attempt += 1
+        try:
+            await _async_start_go2rtc(hass, manager)
+        except Go2rtcError as err:
+            _LOGGER.debug("go2rtc still does not start: %s", err)
+        else:
+            _LOGGER.info("go2rtc is running, the video is back")
+            return
 
 
 async def _async_rebuild_go2rtc(

@@ -245,6 +245,8 @@ class Go2rtcManager:
         self._supervisor: asyncio.Task | None = None
         self._stopping = False
         self._lock = asyncio.Lock()
+        # Two gateways are set up at the same time and need the same file.
+        self._download_lock = asyncio.Lock()
         # Called when go2rtc reports the cloud refused it. Set by the entry
         # setup so a rotated token can be renewed without user involvement.
         self.on_auth_failure: Callable[[], Awaitable[None]] | None = None
@@ -309,6 +311,10 @@ class Go2rtcManager:
         This is an executable we are about to run, so a mismatch is fatal --
         never fall back to running it anyway.
         """
+        async with self._download_lock:
+            await self._async_ensure_binary()
+
+    async def _async_ensure_binary(self) -> None:
         if await self._hass.async_add_executor_job(self.binary_path.is_file):
             return
 
@@ -350,8 +356,10 @@ class Go2rtcManager:
                         f"download failed: HTTP {response.status} for {url}"
                     )
                 return await response.read()
-        except aiohttp.ClientError as err:
-            raise Go2rtcError(f"download failed: {err}") from err
+        except (aiohttp.ClientError, TimeoutError) as err:
+            raise Go2rtcError(
+                f"download failed: {str(err) or type(err).__name__}"
+            ) from err
 
     async def _async_expected_digest(self, url: str) -> str:
         """Read the published `sha256sum` line and return just the digest."""
