@@ -801,6 +801,31 @@ class XiaomiCloud:
         events = await self.async_events(country, did, since, "motion")
         return [clip for event in events if (clip := Clip.from_event(event))]
 
+    async def async_people(self, country: str, did: str, names: list[str]) -> set[str]:
+        """Those of the clips that show a person, as the cloud has tagged them.
+
+        A clip that is not among them has nobody in it, or was not looked at yet.
+        """
+        payload = {
+            "did": did,
+            "region": country.upper(),
+            "fileIds": json.dumps({"fileIds": names}),
+        }
+        prefix = "" if country == "cn" else f"{country}."
+        reply = await self._async_api(
+            f"https://{prefix}business.smartcamera.api.io.mi.com"
+            "/miot/camera/app/v1/tags",
+            {"data": json.dumps(payload)},
+        )
+        data = reply.get("data") if isinstance(reply, dict) else None
+        if not isinstance(data, dict) or reply.get("code") not in (0, None):
+            raise XiaomiCloudError(f"people: {str(reply)[:200]}")
+        return {
+            item.get("fileId")
+            for item in data.get("detectionTags") or []
+            if isinstance(item, dict) and "people" in (item.get("tags") or [])
+        }
+
     async def async_file(self, country: str, did: str, name: str) -> bytes:
         """Download a file the gateway has uploaded; it is still encrypted."""
         reply = await self._async_api(

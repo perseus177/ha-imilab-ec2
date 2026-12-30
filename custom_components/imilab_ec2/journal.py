@@ -45,6 +45,10 @@ class Journal:
         # and the folder the clips are in.
         self.clips: set[int] = set()
         self.clip_folder: str | None = None
+        # The motions that were people, by the time of the event, and up to which
+        # one the cloud was asked.
+        self.people: set[int] = set()
+        self.people_asked = 0
 
     async def async_load(self) -> None:
         data = await self._store.async_load() if self._store else None
@@ -62,6 +66,8 @@ class Journal:
             self.low_seen = dt_util.parse_datetime(seen)
         self.clips = set(data.get("clips", []))
         self.clip_folder = data.get("clip_folder")
+        self.people = set(data.get("people", []))
+        self.people_asked = data.get("people_asked", 0)
 
     def add(self, text: str) -> None:
         self.lines.append(f"{dt_util.now():%Y-%m-%d %H:%M:%S} {text}")
@@ -82,4 +88,6 @@ class Journal:
             "low_seen": self.low_seen.isoformat() if self.low_seen else None,
             "clips": sorted(self.clips),
             "clip_folder": self.clip_folder,
+            "people": sorted(self.people),
+            "people_asked": self.people_asked,
         }

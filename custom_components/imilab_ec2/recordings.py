@@ -50,6 +50,12 @@ _DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 _FILE = re.compile(r"\d{2}-\d{2}-\d{2}\.(mp4|jpg)")
 
 
+def clip_name(moment: int) -> str:
+    """The clip of a motion, as `<day>/<time>`, from the time of its event."""
+    start = dt_util.as_local(datetime.fromtimestamp(moment - CLIP_LEAD, tz=UTC))
+    return f"{start:%Y-%m-%d}/{start:%H-%M-%S}"
+
+
 class DiskFull(Exception):
     """Too little space is left to go on saving."""
 
@@ -235,8 +241,8 @@ class Recordings:
         self._journal.save()
 
     async def _async_fetch(self, clip: Clip) -> None:
-        start = dt_util.as_local(datetime.fromtimestamp(clip.time - CLIP_LEAD, tz=UTC))
-        video = self.folder / f"{start:%Y-%m-%d}" / f"{start:%H-%M-%S}.mp4"
+        name = clip_name(clip.time)
+        video = self.folder / f"{name}.mp4"
         if await self._hass.async_add_executor_job(video.exists):
             self._done(clip)  # the record of what was saved got lost
             return
@@ -247,7 +253,7 @@ class Recordings:
             data = await self._async_convert(data)
             await self._hass.async_add_executor_job(_write, video, data)
         except ClipGone:
-            _LOGGER.debug("The clip of %s is no longer in the cloud", start)
+            _LOGGER.debug("The clip of %s is no longer in the cloud", name)
         except (XiaomiCloudError, OSError, ValueError) as err:
             attempts = self._attempts[clip.time] = self._attempts.get(clip.time, 0) + 1
             if attempts < ATTEMPTS:
@@ -255,7 +261,7 @@ class Recordings:
             _LOGGER.warning(
                 "%s: gave up on the clip of %s: %s",
                 self._entry.title,
-                f"{start:%Y-%m-%d %H:%M:%S}",
+                name,
                 err,
             )
         else:

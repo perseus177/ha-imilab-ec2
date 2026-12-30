@@ -31,6 +31,7 @@ from .const import CONF_GATEWAY_DID, DOMAIN, GATEWAY_MODEL
 from .coordinator import GATEWAY_STATES, Ec2Coordinator, Ec2RuntimeData
 from .go2rtc_manager import SIGNAL_P2P
 from .miio import CameraInfo
+from .settings import SD_STATES
 from .stream_health import STATES
 
 
@@ -83,6 +84,12 @@ SENSORS: tuple[Ec2SensorDescription, ...] = (
             "event_type": (coordinator.last_event or {}).get("key")
         },
     ),
+    Ec2SensorDescription(
+        key="last_person",
+        translation_key="last_person",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        value=lambda coordinator, _camera: coordinator.last_person,
+    ),
 )
 
 
@@ -99,17 +106,18 @@ async def async_setup_entry(
         for description in SENSORS
         # The event list belongs to the gateway, not to one camera; it can be
         # pinned on a camera only when there is just one.
-        if description.key != "last_motion" or len(slugs) == 1
+        if description.key not in ("last_motion", "last_person") or len(slugs) == 1
     ]
     entities += [Ec2StreamStatusSensor(data, slug) for slug in slugs]
     entities.append(Ec2GatewayStatusSensor(data, entry.title))
+    entities.append(Ec2SdCardSensor(data, entry.title))
     entities.append(
         Ec2GatewayKeySensor(data, entry.title, str(entry.data[CONF_GATEWAY_DID]))
     )
     async_add_entities(entities)
 
 
-def _gateway_device_info(data: Ec2RuntimeData, title: str) -> DeviceInfo:
+def gateway_device_info(data: Ec2RuntimeData, title: str) -> DeviceInfo:
     return DeviceInfo(
         identifiers={(DOMAIN, data.gateway_id)},
         name=f"{title} gateway",
@@ -166,7 +174,7 @@ class Ec2GatewayStatusSensor(CoordinatorEntity[Ec2Coordinator], SensorEntity):
     def __init__(self, data: Ec2RuntimeData, title: str) -> None:
         super().__init__(data.coordinator)
         self._attr_unique_id = f"{data.gateway_id}_status"
-        self._attr_device_info = _gateway_device_info(data, title)
+        self._attr_device_info = gateway_device_info(data, title)
 
     @property
     def native_value(self) -> str | None:
@@ -179,6 +187,47 @@ class Ec2GatewayStatusSensor(CoordinatorEntity[Ec2Coordinator], SensorEntity):
             "cloud_error": self.coordinator.cloud_error,
             **self.coordinator.gateway_info,
         }
+
+
+# What the SD card sensor can say; the last one is for a code nobody has seen.
+SD_OPTIONS = [*SD_STATES.values(), "unknown_state"]
+
+
+class Ec2SdCardSensor(CoordinatorEntity[Ec2Coordinator], SensorEntity):
+    """The SD card in the gateway, which records as well when there is one.
+
+    Next to nothing free is normal: the oldest recordings make room.
+    """
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "sd_card"
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = SD_OPTIONS
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, data: Ec2RuntimeData, title: str) -> None:
+        super().__init__(data.coordinator)
+        self._data = data
+        self._title = title
+        self._attr_unique_id = f"{data.gateway_id}_sd_card"
+
+    @property
+    def device_info(self) -> DeviceInfo:
+        return gateway_device_info(self._data, self._title)
+
+    @property
+    def available(self) -> bool:
+        return super().available and self.coordinator.settings.sd_card is not None
+
+    @property
+    def native_value(self) -> str | None:
+        card = self.coordinator.settings.sd_card
+        return SD_STATES.get(card[0], "unknown_state") if card else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        card = self.coordinator.settings.sd_card
+        return {"total_mb": card[1], "free_mb": card[2]} if card else {}
 
 
 class Ec2GatewayKeySensor(SensorEntity):
@@ -201,7 +250,7 @@ class Ec2GatewayKeySensor(SensorEntity):
         self._data = data
         self._did = did
         self._attr_unique_id = f"{data.gateway_id}_p2p_key_since"
-        self._attr_device_info = _gateway_device_info(data, title)
+        self._attr_device_info = gateway_device_info(data, title)
 
     async def async_added_to_hass(self) -> None:
         @callback

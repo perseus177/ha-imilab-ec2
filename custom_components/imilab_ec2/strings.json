@@ -183,6 +183,42 @@
       },
       "p2p_key_since": {
         "name": "P2P key since"
+      },
+      "last_person": {
+        "name": "Last person"
+      },
+      "sd_card": {
+        "name": "SD card",
+        "state": {
+          "ok": "OK",
+          "missing": "No card",
+          "full": "Not enough space",
+          "error": "Error",
+          "formatting": "Being formatted",
+          "ejected": "Ejected",
+          "unknown_state": "Unknown state"
+        }
+      }
+    },
+    "switch": {
+      "motion_detection": {
+        "name": "Motion detection"
+      }
+    },
+    "time": {
+      "monitoring_start": {
+        "name": "Motion detection from"
+      },
+      "monitoring_end": {
+        "name": "Motion detection until"
+      }
+    },
+    "select": {
+      "clip_length": {
+        "name": "Clip length"
+      },
+      "low_battery_level": {
+        "name": "Low battery level"
       }
     }
   },

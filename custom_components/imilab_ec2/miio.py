@@ -17,6 +17,7 @@ import logging
 import random
 import socket
 import struct
+import threading
 import time
 from dataclasses import dataclass
 from typing import Any
@@ -55,6 +56,8 @@ class CameraInfo:
     night: bool
     event: str | None
     version: str | None
+    # The hardware of the camera, as a number.
+    hardver: str | None = None
 
     @property
     def slug(self) -> str:
@@ -84,8 +87,8 @@ class CameraInfo:
             battery_status=_as_int(raw.get("battery_status")),
             power=_as_int(raw.get("power")),
             wifi=_as_int(raw.get("wifi")),
-            # NOTE: the meaning of `pir` is not established. Observed 0 on one
-            # camera and 2 on another. Exposed raw rather than guessed at.
+            # The motion detection: 0 is off, 1 the whole day, 2 by the clock.
+            # The same number `get_alarm_config` starts with.
             pir=_as_int(raw.get("pir")),
             night=bool(raw.get("night")),
             # NOTE: unknown whether `event` is a live state or a latch of the
@@ -93,6 +96,7 @@ class CameraInfo:
             # on it -- see the integration README.
             event=raw.get("event"),
             version=raw.get("version"),
+            hardver=raw.get("hardver"),
         )
 
 
@@ -142,6 +146,7 @@ class MiioGateway:
         # Random start: the gateway ignores a request whose id it has seen
         # before, so a restart must not begin again at the same number.
         self._msg_id = random.randint(1, 900_000)
+        self._id_lock = threading.Lock()
 
     # -- crypto ---------------------------------------------------------------
 
@@ -198,9 +203,10 @@ class MiioGateway:
         for attempt in range(ATTEMPTS):
             # A new id for every attempt, retries included: the gateway takes a
             # repeated id for a duplicate and never answers it.
-            self._msg_id = self._msg_id % 1_000_000 + 1
+            with self._id_lock:
+                self._msg_id = msg_id = self._msg_id % 1_000_000 + 1
             try:
-                data = self._exchange(method, params)
+                data = self._exchange(msg_id, method, params)
             except MiioError as err:
                 last_error = str(err)
                 _LOGGER.debug(
@@ -233,7 +239,7 @@ class MiioGateway:
 
         raise MiioError(f"{last_error} from {self._host}")
 
-    def _exchange(self, method: str, params: list[Any] | None) -> bytes:
+    def _exchange(self, msg_id: int, method: str, params: list[Any] | None) -> bytes:
         """One handshake-and-ask round trip; returns the raw reply packet."""
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         sock.settimeout(TIMEOUT)
@@ -247,7 +253,7 @@ class MiioGateway:
             _LOGGER.debug("%s: handshake from %s, did %s", method, self._host, did)
             started = time.time()
             payload = json.dumps(
-                {"id": self._msg_id, "method": method, "params": params or []},
+                {"id": msg_id, "method": method, "params": params or []},
                 separators=(",", ":"),
             ).encode()
             packet = self._packet(did, stamp + int(time.time() - started), payload)
@@ -315,6 +321,10 @@ class MiioGateway:
             f"gateway {did} at {self._host} accepts the token (firmware "
             f"{info.get('fw_ver', '?')}); only this call goes unanswered"
         )
+
+    def call(self, method: str, params: list[Any]) -> Any:
+        """Any other method; one it does not know costs the full wait."""
+        return self._call(method, params)
 
     def info(self) -> dict[str, Any]:
         """`miIO.info` -- firmware, uptime, wifi AP, IP, gateway MAC."""

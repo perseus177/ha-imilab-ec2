@@ -6,6 +6,7 @@ import logging
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from homeassistant.components import websocket_api
 from homeassistant.components.frontend import add_extra_js_url
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
@@ -54,6 +55,7 @@ from .go2rtc_manager import (
 )
 from .journal import Journal, journal_store
 from .miio import MiioError, MiioGateway
+from .people import People, ws_people
 from .recordings import Recordings
 from .xiaomi_cloud import XiaomiCloud
 
@@ -63,7 +65,10 @@ PLATFORMS = [
     Platform.BINARY_SENSOR,
     Platform.BUTTON,
     Platform.CAMERA,
+    Platform.SELECT,
     Platform.SENSOR,
+    Platform.SWITCH,
+    Platform.TIME,
 ]
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -82,6 +87,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             )
         ]
     )
+    websocket_api.async_register_command(hass, ws_people)
     # Browsers keep the file, so its address has to change with every version.
     integration = await async_get_integration(hass, DOMAIN)
     await _async_add_card(hass, f"{CARD_URL}?v={integration.version}")
@@ -196,6 +202,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: Ec2ConfigEntry) -> bool:
         ),
     )
     entry.runtime_data.recordings = recordings
+    people = People(hass, entry, coordinator, cloud)
+    entry.runtime_data.people = people
 
     # Before go2rtc starts, so that no stream event is missed.
     entry.async_on_unload(
@@ -240,7 +248,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: Ec2ConfigEntry) -> bool:
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
     entry.async_on_unload(coordinator.async_add_listener(recordings.async_check))
+    entry.async_on_unload(coordinator.async_add_listener(people.async_check))
     recordings.async_check()
+    people.async_check()
     return True
 
 

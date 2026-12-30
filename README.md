@@ -193,6 +193,14 @@ to the media folder of Home Assistant.
   The cloud does not say which camera it was.
 - It is off by default. Turning it off again keeps what has been saved.
 
+### People
+
+The Xiaomi cloud looks at every clip and knows which ones show a person. The *Last
+person* sensor has the time of the last one, and the card marks them in its list.
+Use it instead of *Last motion* to be notified of people only, not of a cat or of
+the rain. It is set once the cloud has looked at the clip, so it can be later than *Last
+motion*, and somebody right in front of the camera can be missed. It works without saving the clips as well.
+
 ### A card for the clips
 
 The integration brings a dashboard card along: a list of the motions with their
@@ -253,6 +261,22 @@ actions:
 ```
 
 If the video is not saved yet, the photo is shown and the button waits for it.
+
+## Settings
+
+What the Mi Home app sets, as entities you can use in automations:
+
+| Entity | |
+|---|---|
+| *Motion detection* | Off: nothing is recorded or reported, for example while you are at home |
+| *Motion detection from*, *until* | The time of the day it is on |
+| *Clip length* | 10 to 30 seconds; a shorter clip saves battery. The times of the clips are right for 30 seconds; with a shorter one they show a little too early |
+| *Low battery level* | At which level the cameras report a low battery |
+| *SD card* | The state of the card in the gateway. Hardly anything free is normal, the oldest recordings make room |
+
+The gateway keeps these settings, so changing them does not wake the camera. They are
+read every half an hour; a change made in Mi Home shows after that. Night vision is not
+among them: the gateway does not take it over while the camera sleeps.
 
 ## Internet outages
 

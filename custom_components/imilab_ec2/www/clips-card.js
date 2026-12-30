@@ -28,6 +28,7 @@ const VIDEO_TRIES = 60;
 const TEXTS = {
   en: {
     motion: "Motion",
+    person: "Person",
     today: "Today",
     yesterday: "Yesterday",
     none: "No motion recorded yet",
@@ -40,6 +41,7 @@ const TEXTS = {
   },
   sk: {
     motion: "Pohyb",
+    person: "Človek",
     today: "Dnes",
     yesterday: "Včera",
     none: "Zatiaľ žiadny zaznamenaný pohyb",
@@ -52,6 +54,7 @@ const TEXTS = {
   },
   cs: {
     motion: "Pohyb",
+    person: "Člověk",
     today: "Dnes",
     yesterday: "Včera",
     none: "Zatím žádný zaznamenaný pohyb",
@@ -224,6 +227,23 @@ class ImilabEc2ClipsCard extends HTMLElement {
     return folder.children || [];
   }
 
+  /* The clips the cloud has recognised a person in. The list works without. */
+  async _whoIsThere() {
+    try {
+      const folders = await this._hass.callWS({ type: "imilab_ec2/people" });
+      this._people = new Set(
+        Object.entries(folders).flatMap(([folder, clips]) => clips.map((clip) => `${folder}/${clip}`))
+      );
+    } catch (err) {
+      this._people = this._people || new Set();
+    }
+  }
+
+  _isPerson(event) {
+    const folder = event.folder.split("/").pop();
+    return !!this._people?.has(`${folder}/${event.day}/${event.time.replace(/:/g, "-")}`);
+  }
+
   get _root() {
     return `${ROOT}/${this._config.media_dir || "local"}/imilab_ec2`;
   }
@@ -256,7 +276,15 @@ class ImilabEc2ClipsCard extends HTMLElement {
     const events = [];
     for (const [time, { mp4, jpg }] of files) {
       // The photo is saved before its video, so without one there is more to come.
-      if (mp4) events.push({ day: folder.title, time, camera: camera.name, video: mp4, photo: jpg });
+      if (!mp4) continue;
+      events.push({
+        day: folder.title,
+        time,
+        camera: camera.name,
+        folder: camera.id,
+        video: mp4,
+        photo: jpg,
+      });
     }
     this._days.set(folder.media_content_id, events);
     return events;
@@ -268,6 +296,7 @@ class ImilabEc2ClipsCard extends HTMLElement {
     if (this._loading) return;
     this._loading = true;
     try {
+      await this._whoIsThere();
       const lists = await Promise.all(
         (await this._cameras()).map(async (camera) => {
           let days;
@@ -340,7 +369,12 @@ class ImilabEc2ClipsCard extends HTMLElement {
     const events = this._events.slice(0, this._count);
     const more = this._events.length > this._count;
     const today = events.length ? this._dateLabel(events[0].day) : "";
-    const state = JSON.stringify([events.map((event) => event.video), more, today, this._language]);
+    const state = JSON.stringify([
+      events.map((event) => [event.video, this._isPerson(event)]),
+      more,
+      today,
+      this._language,
+    ]);
     if (state === this._shown) return;
     this._shown = state;
 
@@ -364,11 +398,11 @@ class ImilabEc2ClipsCard extends HTMLElement {
       const row = make(
         "button",
         { className: "event", type: "button" },
-        make("div", { className: "icon" }, make("ha-icon", { icon: "mdi:motion-sensor" })),
+        make("div", { className: "icon" }, make("ha-icon", { icon: this._isPerson(event) ? "mdi:account" : "mdi:motion-sensor" })),
         make(
           "div",
           { className: "details" },
-          make("h3", {}, this._text("motion")),
+          make("h3", {}, this._text(this._isPerson(event) ? "person" : "motion")),
           make("p", {}, `${this._time(event)} • ${event.camera}`)
         ),
         make("div", { className: "photo" }, image)

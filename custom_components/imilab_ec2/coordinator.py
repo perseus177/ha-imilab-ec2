@@ -48,7 +48,9 @@ from .const import (
 from .go2rtc_manager import Go2rtcManager
 from .journal import Journal
 from .miio import CameraInfo, MiioError, MiioGateway, ping, unreachable
+from .people import People
 from .recordings import Recordings
+from .settings import GatewaySettings
 from .stream_health import (
     Reason,
     StreamEvent,
@@ -92,6 +94,8 @@ class Ec2RuntimeData:
     renewer: Any = None
     # Saves the motion clips, if that is wanted.
     recordings: Recordings | None = None
+    # Finds out which motions were people.
+    people: People | None = None
 
 
 def static_camera(mac: str, name: str) -> CameraInfo:
@@ -214,6 +218,16 @@ class CloudSource:
             lambda cloud: cloud.async_clips(self.country, self.did, since)
         )
 
+    async def async_people(self, names: list[str]) -> set[str]:
+        return await self._async_call(
+            lambda cloud: cloud.async_people(self.country, self.did, names)
+        )
+
+    async def async_rpc(self, method: str, params: list[Any]) -> Any:
+        return await self._async_call(
+            lambda cloud: cloud.async_device_rpc(self.country, self.did, method, params)
+        )
+
     async def async_file(self, name: str) -> bytes:
         return await self._async_call(
             lambda cloud: cloud.async_file(self.country, self.did, name)
@@ -291,11 +305,36 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
         # Uptime and wifi signal of the gateway, as it reports them.
         self.gateway_info: dict[str, int] = {}
         self._motion_history: tuple[float, dict[str, Any]] | None = None
+        self.settings = GatewaySettings(self._async_rpc)
 
     @property
     def live(self) -> bool:
         """True when the state is real rather than a configured list."""
         return self.source != "static"
+
+    @property
+    def last_person(self) -> datetime | None:
+        """The last motion the cloud has recognised as a person."""
+        people = self.journal.people
+        return datetime.fromtimestamp(max(people), tz=UTC) if people else None
+
+    async def _async_rpc(self, method: str, params: list[Any]) -> Any:
+        """Ask the gateway, on the LAN or else through the cloud."""
+        error: Exception = MiioError(f"{method}: neither a miio token nor an account")
+        if self._gateway is not None:
+            try:
+                return await self.hass.async_add_executor_job(
+                    self._gateway.call, method, params
+                )
+            except MiioError as err:
+                error = err
+        if self._cloud is None:
+            raise error
+        return await self._cloud.async_rpc(method, params)
+
+    async def _async_read_settings(self, cameras: list[CameraInfo]) -> None:
+        await self.settings.async_read(cameras)
+        self.async_update_listeners()
 
     def name_for(self, slug: str) -> str:
         return self.names.get(slug, slug)
@@ -444,6 +483,14 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
             }
         self.names = camera_names(list(found.values()), self.gateway_name)
         self._log_changes(found)
+        if self.live and self.config_entry is not None:
+            # On the side: a gateway that leaves one of these questions
+            # unanswered must not hold up the start.
+            self.config_entry.async_create_background_task(
+                self.hass,
+                self._async_read_settings(list(found.values())),
+                f"{DOMAIN} settings {self.gateway_name}",
+            )
         return found
 
     def _set_gateway_state(self, state: str) -> None:
