@@ -24,7 +24,7 @@ import logging
 import time
 from collections import Counter
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -33,7 +33,9 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
+from .backfill import Backfill
 from .battery import LOW, BatteryRecord
+from .card import SdCard
 from .const import (
     DOMAIN,
     EVENT_INTERVAL,
@@ -96,6 +98,9 @@ class Ec2RuntimeData:
     recordings: Recordings | None = None
     # Finds out which motions were people.
     people: People | None = None
+    # The SD card in the gateway, by the slug of the camera it is asked about.
+    cards: dict[str, SdCard] = field(default_factory=dict)
+    backfill: Backfill | None = None
 
 
 def static_camera(mac: str, name: str) -> CameraInfo:
@@ -311,6 +316,11 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
     def live(self) -> bool:
         """True when the state is real rather than a configured list."""
         return self.source != "static"
+
+    @property
+    def cloud_down(self) -> bool:
+        """Whether the last question about motion got no answer."""
+        return self._warned_event
 
     @property
     def last_person(self) -> datetime | None:

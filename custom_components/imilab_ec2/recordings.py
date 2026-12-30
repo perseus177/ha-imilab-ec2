@@ -37,6 +37,11 @@ _LOGGER = logging.getLogger(__name__)
 # The motion is filed once its video is complete; the video starts this many
 # seconds earlier. The same for 48 clips out of 48, on two gateways.
 CLIP_LEAD = 32
+# The recording on the SD card has the exact start. The clip in the cloud can seem
+# to start this much earlier or later than that, because its time is the one when
+# it got there. Measured on 178 clips of two gateways.
+EARLY = 20
+LATE = 270
 # After a failure, leave the cloud alone for this long.
 RETRY_PAUSE = 300
 # A clip that fails this often is given up.
@@ -77,7 +82,7 @@ def remove_old(folder: Path, keep_from: date) -> int:
     return removed
 
 
-def _write(target: Path, data: bytes) -> None:
+def write_file(target: Path, data: bytes) -> None:
     """Write a file so that nobody ever sees half of it."""
     target.parent.mkdir(parents=True, exist_ok=True)
     if shutil.disk_usage(target.parent).free < MIN_FREE:
@@ -88,6 +93,10 @@ def _write(target: Path, data: bytes) -> None:
         part.replace(target)
     finally:
         part.unlink(missing_ok=True)
+
+
+def _read(video: Path, photo: Path) -> tuple[bytes, bytes | None]:
+    return video.read_bytes(), photo.read_bytes() if photo.is_file() else None
 
 
 class Recordings:
@@ -148,6 +157,16 @@ class Recordings:
             iter(media.values()), self._hass.config.path("media")
         )
         return Path(root) / DOMAIN / self._journal.clip_folder
+
+    @property
+    def days(self) -> int:
+        """How many days are kept, 0 when nothing is saved."""
+        return self._days()
+
+    @property
+    def busy(self) -> bool:
+        """Whether there are clips to come from the cloud still."""
+        return bool(self._pending) or (self._task is not None and not self._task.done())
 
     @property
     def folder_name(self) -> str | None:
@@ -246,12 +265,18 @@ class Recordings:
         if await self._hass.async_add_executor_job(video.exists):
             self._done(clip)  # the record of what was saved got lost
             return
+        moment = clip.time - CLIP_LEAD
+        if any(
+            moment - LATE <= at <= moment + EARLY for at in self._journal.card_filled
+        ):
+            self._done(clip)  # too late, it has come from the SD card meanwhile
+            return
         try:
             # The photo first: whoever sees the video finds its photo as well.
             await self._async_photo(clip, video.with_suffix(".jpg"))
             data = await self._async_file(clip.video, clip.video_key, b"ftyp", 4)
-            data = await self._async_convert(data)
-            await self._hass.async_add_executor_job(_write, video, data)
+            data, _ = await self.async_convert(data)
+            await self._hass.async_add_executor_job(write_file, video, data)
         except ClipGone:
             _LOGGER.debug("The clip of %s is no longer in the cloud", name)
         except (XiaomiCloudError, OSError, ValueError) as err:
@@ -275,7 +300,7 @@ class Recordings:
         except (ClipGone, ValueError) as err:
             _LOGGER.debug("No photo for %s: %s", target, err)
             return
-        await self._hass.async_add_executor_job(_write, target, data)
+        await self._hass.async_add_executor_job(write_file, target, data)
 
     async def _async_file(self, name: str, key: str, magic: bytes, at: int) -> bytes:
         data = await self._cloud.async_file(name)
@@ -284,8 +309,12 @@ class Recordings:
             raise ValueError("the clip could not be decrypted")
         return data
 
-    async def _async_convert(self, data: bytes) -> bytes:
+    async def async_convert(
+        self, data: bytes, *, photo: bool = False
+    ) -> tuple[bytes, bytes | None]:
         """Turn the sound into AAC, which browsers can play; keep the picture.
+
+        With `photo`, take one out of the video as well.
 
         The camera records G.711, and no browser plays that in an MP4. Without
         ffmpeg the clip is kept as it is, silent in a browser.
@@ -296,6 +325,7 @@ class Recordings:
             )
         )
         source, target = folder / "in.mp4", folder / "out.mp4"
+        still = folder / "photo.jpg"
         process = None
         try:
             await self._hass.async_add_executor_job(source.write_bytes, data)
@@ -305,13 +335,16 @@ class Recordings:
                 *("-map", "0:v:0", "-map", "0:a:0?", "-c:v", "copy"),
                 *("-c:a", "aac", "-ar", "16000", "-b:a", "32k"),
                 *("-movflags", "+faststart", str(target)),
+                # The very first pictures are too bright, the camera has just
+                # opened its eyes.
+                *(("-ss", "1", "-frames:v", "1", str(still)) if photo else ()),
                 stdout=asyncio.subprocess.DEVNULL,
                 stderr=asyncio.subprocess.PIPE,
             )
             async with asyncio.timeout(FFMPEG_TIMEOUT):
                 _, errors = await process.communicate()
             if process.returncode == 0:
-                return await self._hass.async_add_executor_job(target.read_bytes)
+                return await self._hass.async_add_executor_job(_read, target, still)
             _LOGGER.debug("ffmpeg: %s", errors.decode(errors="replace")[:500])
         except (OSError, TimeoutError) as err:
             _LOGGER.debug("Could not convert a clip: %r", err)
@@ -320,7 +353,7 @@ class Recordings:
                 process.kill()
                 await process.wait()
             await self._hass.async_add_executor_job(shutil.rmtree, folder, True)
-        return data
+        return data, None
 
     async def _async_cleanup(self, days: int) -> None:
         self._cleanup_at = time.monotonic() + CLEANUP_INTERVAL

@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hashlib
+import json
 import logging
 import os
 import platform
@@ -28,7 +29,7 @@ import signal
 import stat
 import time
 from collections import deque
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -59,7 +60,7 @@ _LOGGER = logging.getLogger(__name__)
 
 # Our own release, not AlexxIT's. Pinned on purpose.
 RELEASE_REPO = "perseus177/ha-imilab-ec2"
-BINARY_VERSION = "1.9.14-ec2.17"
+BINARY_VERSION = "1.9.14-ec2.18"
 DOWNLOAD_TIMEOUT = 300
 # go2rtc output kept in memory for the diagnostics download and for the
 # post-mortem logged when the process dies.
@@ -186,6 +187,15 @@ def shared_options(hass: HomeAssistant, entry: ConfigEntry) -> Mapping[str, Any]
 
 class Go2rtcError(Exception):
     """Raised when the streaming backend cannot be prepared or started."""
+
+
+class CardBusy(Go2rtcError):
+    """The gateway is doing something else than reading its SD card."""
+
+    def __init__(self, message: str, *, watched: bool) -> None:
+        super().__init__(message)
+        # Somebody watches the camera; that can take a while.
+        self.watched = watched
 
 
 @dataclass(frozen=True)
@@ -679,6 +689,49 @@ class Go2rtcManager:
         except (aiohttp.ClientError, TimeoutError, ValueError) as err:
             raise Go2rtcError(f"go2rtc API: {err}") from err
         return reply if isinstance(reply, dict) else {}
+
+    async def async_card_list(self, mac: str) -> list[tuple[int, int]]:
+        """The recordings on the SD card: when they start and their seconds."""
+        chunks = [chunk async for chunk in self._async_card("", {"mac": mac})]
+        try:
+            return [
+                (int(start), int(length))
+                for start, length in json.loads(b"".join(chunks))
+            ]
+        except (TypeError, ValueError) as err:
+            raise Go2rtcError(f"go2rtc API: unexpected list: {err}") from err
+
+    async def async_card_clip(
+        self, mac: str, start: int, seconds: int
+    ) -> AsyncIterator[bytes]:
+        """One recording as MP4, at the pace it was recorded."""
+        params = {"mac": mac, "start": str(start), "seconds": str(seconds)}
+        async for chunk in self._async_card("/clip", params):
+            yield chunk
+
+    async def _async_card(
+        self, path: str, params: dict[str, str]
+    ) -> AsyncIterator[bytes]:
+        port = self.api_listen.rsplit(":", 1)[-1]
+        url = f"http://127.0.0.1:{port}/api/xiaomi/card{path}"
+        try:
+            async with async_get_clientsession(self._hass).get(
+                url,
+                params=params,
+                timeout=aiohttp.ClientTimeout(total=None, connect=10, sock_read=40),
+            ) as response:
+                if response.status != 200:
+                    text = (await response.text())[:300].strip()
+                    if response.status == 409:
+                        raise CardBusy(text, watched="watching" in text)
+                    raise Go2rtcError(text or f"HTTP {response.status}")
+                async for chunk in response.content.iter_any():
+                    yield chunk
+        except aiohttp.ClientPayloadError as err:
+            # Broken off, which is what happens when somebody opens the camera.
+            raise CardBusy("the recording was broken off", watched=True) from err
+        except (aiohttp.ClientError, TimeoutError) as err:
+            raise Go2rtcError(f"go2rtc API: {err!r}") from err
 
     async def async_stop(self) -> None:
         """Stop go2rtc and its supervisor."""

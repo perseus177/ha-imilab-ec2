@@ -49,6 +49,11 @@ class Journal:
         # one the cloud was asked.
         self.people: set[int] = set()
         self.people_asked = 0
+        # The recordings on the SD card there is or was a clip of, those among them
+        # that came from the card, and from when on it is looked through.
+        self.card_done: set[int] = set()
+        self.card_filled: set[int] = set()
+        self.card_from = 0
 
     async def async_load(self) -> None:
         data = await self._store.async_load() if self._store else None
@@ -68,6 +73,9 @@ class Journal:
         self.clip_folder = data.get("clip_folder")
         self.people = set(data.get("people", []))
         self.people_asked = data.get("people_asked", 0)
+        self.card_done = set(data.get("card_done", []))
+        self.card_filled = set(data.get("card_filled", []))
+        self.card_from = data.get("card_from", 0)
 
     def add(self, text: str) -> None:
         self.lines.append(f"{dt_util.now():%Y-%m-%d %H:%M:%S} {text}")
@@ -90,4 +98,7 @@ class Journal:
             "clip_folder": self.clip_folder,
             "people": sorted(self.people),
             "people_asked": self.people_asked,
+            "card_done": sorted(self.card_done),
+            "card_filled": sorted(self.card_filled),
+            "card_from": self.card_from,
         }

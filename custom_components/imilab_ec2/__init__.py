@@ -22,6 +22,8 @@ from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
 
 from .auth import TokenRenewer
+from .backfill import Backfill
+from .card import SdCard
 from .const import (
     CONF_API_LISTEN,
     CONF_CAMERAS,
@@ -54,6 +56,7 @@ from .go2rtc_manager import (
     shared_options,
 )
 from .journal import Journal, journal_store
+from .media_source import CardView
 from .miio import MiioError, MiioGateway
 from .people import People, ws_people
 from .recordings import Recordings
@@ -88,6 +91,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         ]
     )
     websocket_api.async_register_command(hass, ws_people)
+    hass.http.register_view(CardView(hass))
     # Browsers keep the file, so its address has to change with every version.
     integration = await async_get_integration(hass, DOMAIN)
     await _async_add_card(hass, f"{CARD_URL}?v={integration.version}")
@@ -204,6 +208,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: Ec2ConfigEntry) -> bool:
     entry.runtime_data.recordings = recordings
     people = People(hass, entry, coordinator, cloud)
     entry.runtime_data.people = people
+    cards = {
+        slug: SdCard(hass, manager, camera.mac)
+        for slug, camera in coordinator.data.items()
+    }
+    entry.runtime_data.cards = cards
+    for card in cards.values():
+        entry.async_on_unload(card.async_cancel)
+    backfill = Backfill(hass, entry, coordinator, recordings, cards)
+    entry.runtime_data.backfill = backfill
 
     # Before go2rtc starts, so that no stream event is missed.
     entry.async_on_unload(
@@ -249,6 +262,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: Ec2ConfigEntry) -> bool:
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
     entry.async_on_unload(coordinator.async_add_listener(recordings.async_check))
     entry.async_on_unload(coordinator.async_add_listener(people.async_check))
+    entry.async_on_unload(coordinator.async_add_listener(backfill.async_check))
     recordings.async_check()
     people.async_check()
     return True

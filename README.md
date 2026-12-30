@@ -278,6 +278,29 @@ The gateway keeps these settings, so changing them does not wake the camera. The
 read every half an hour; a change made in Mi Home shows after that. Night vision is not
 among them: the gateway does not take it over while the camera sleeps.
 
+## The SD card
+
+With an SD card in the gateway, everything the cameras record is on it as well, for
+as long as there is room: with 64 GB that can be years. Find it under *Media* >
+*IMILAB EC2 SD card*, sorted by camera, month and day.
+
+- A recording starts to play after two or three seconds. The gateway sends it at the
+  pace it was recorded, so you can't skip ahead before it has been played once.
+- **Live video goes first.** The gateway can't do both at a time. While somebody
+  watches the camera, its card can't be read; and whoever opens the camera ends the
+  playing of a recording.
+- It costs no battery, only the gateway is asked.
+- It needs the internet in the same way as the live video: without it, it goes on for
+  about an hour (see [Internet outages](#internet-outages)). The gateway records in the
+  meantime, and you can look at it afterwards.
+
+**Gaps are filled from the card.** What does not get to the cloud, for example while
+the internet is down, is missing among the saved [motion clips](#motion-clips). If you
+have them saved, the integration compares them with the card every six hours and 20
+minutes after an outage, and fetches what is missing. It takes about half a minute for
+each and gives way to anybody who wants to see something. It begins with the day before
+you installed this version, not with all the years on the card.
+
 ## Internet outages
 
 Every connection starts with a cloud call: the cloud signs the client key and
