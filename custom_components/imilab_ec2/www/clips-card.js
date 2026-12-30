@@ -10,6 +10,9 @@
  *     - folder: balkon
  *       name: Balcony
  *   media_dir: local            # only with a media folder of another name
+ *
+ * A link opens one motion straight away, for a notification for example:
+ *   /lovelace/cameras?clip=balkon/2026-12-30/13-09-00
  */
 const ROOT = "media-source://media_source";
 const REFRESH = 30000;
@@ -17,6 +20,10 @@ const REFRESH = 30000;
 const CLOCK_SECONDS = 120;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const FILE = /^(\d{2})-(\d{2})-(\d{2})\.(mp4|jpg)$/;
+const LINK = /^([\w-]+)\/(\d{4}-\d{2}-\d{2})\/(\d{2}-\d{2}-\d{2})$/;
+// The photo is there first; its video follows, usually within seconds.
+const VIDEO_WAIT = 3000;
+const VIDEO_TRIES = 60;
 
 const TEXTS = {
   en: {
@@ -27,6 +34,7 @@ const TEXTS = {
     older: "Show older",
     close: "Close",
     play: "Play video",
+    saving: "The video is being saved…",
     clock: "Date and time",
     failed: "The clip could not be played",
   },
@@ -38,6 +46,7 @@ const TEXTS = {
     older: "Zobraziť staršie",
     close: "Zavrieť",
     play: "Prehrať video",
+    saving: "Video sa ešte ukladá…",
     clock: "Dátum a čas",
     failed: "Video sa nepodarilo prehrať",
   },
@@ -49,6 +58,7 @@ const TEXTS = {
     older: "Zobrazit starší",
     close: "Zavřít",
     play: "Přehrát video",
+    saving: "Video se ještě ukládá…",
     clock: "Datum a čas",
     failed: "Video se nepodařilo přehrát",
   },
@@ -103,6 +113,7 @@ const POPUP_CSS = `
   .play { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%;
     margin-top: 16px; padding: 10px 16px; border: none; border-radius: 12px; cursor: pointer; font: inherit;
     font-weight: 500; background: var(--primary-color); color: var(--text-primary-color, #fff); }
+  .play:disabled { opacity: 0.6; cursor: default; }
   video { background: #000; }
   video::cue { font-size: 110%; background: rgba(0, 0, 0, 0.45); }
   img, video {
@@ -172,12 +183,15 @@ class ImilabEc2ClipsCard extends HTMLElement {
     this._timer = setInterval(() => this._load(), REFRESH);
     this._visible = () => document.visibilityState === "visible" && this._load();
     document.addEventListener("visibilitychange", this._visible);
+    this._moved = () => this._follow();
+    window.addEventListener("location-changed", this._moved);
     if (this._hass) this._load();
   }
 
   disconnectedCallback() {
     clearInterval(this._timer);
     document.removeEventListener("visibilitychange", this._visible);
+    window.removeEventListener("location-changed", this._moved);
   }
 
   getCardSize() {
@@ -250,6 +264,7 @@ class ImilabEc2ClipsCard extends HTMLElement {
 
   async _load() {
     if (!this._hass || !this._config || document.visibilityState === "hidden") return;
+    this._follow();
     if (this._loading) return;
     this._loading = true;
     try {
@@ -374,6 +389,54 @@ class ImilabEc2ClipsCard extends HTMLElement {
 
   // -- the clip ------------------------------------------------------------
 
+  /* Open the motion the address asks for, if it is one of this card. */
+  async _follow() {
+    if (!this.isConnected || !this._hass || !this._config) return;
+    const asked = () => new URLSearchParams(location.search).get("clip");
+    const link = asked();
+    const match = LINK.exec(link || "");
+    if (!match) return;
+    let camera;
+    try {
+      camera = (await this._cameras()).find(({ id }) => id.endsWith(`/${match[1]}`));
+    } catch (err) {
+      return;
+    }
+    // Several calls can get here at once; the first one takes it.
+    if (!camera || asked() !== link) return;
+    const rest = new URLSearchParams(location.search);
+    rest.delete("clip");
+    const search = rest.toString();
+    history.replaceState(
+      history.state,
+      "",
+      `${location.pathname}${search ? `?${search}` : ""}${location.hash}`
+    );
+    const folder = `${camera.id}/${match[2]}`;
+    this._open({
+      day: match[2],
+      time: match[3].replace(/-/g, ":"),
+      camera: camera.name,
+      photo: `${folder}/${match[3]}.jpg`,
+      folder,
+      file: `${match[3]}.mp4`,
+    });
+  }
+
+  /* The video of a motion that was opened by a link, once it is saved. */
+  async _saved(event, wanted) {
+    for (let attempt = 0; attempt < VIDEO_TRIES && wanted(); attempt += 1) {
+      if (attempt) await new Promise((resolve) => setTimeout(resolve, VIDEO_WAIT));
+      try {
+        const file = (await this._browse(event.folder)).find(({ title }) => title === event.file);
+        if (file) return file.media_content_id;
+      } catch (err) {
+        // the folder of a new day may not be there yet
+      }
+    }
+    throw new Error("the video was not saved");
+  }
+
   async _open(event) {
     const host = make("div");
     const root = host.attachShadow({ mode: "open" });
@@ -442,8 +505,29 @@ class ImilabEc2ClipsCard extends HTMLElement {
     // Ask for the address now: browsers let a click start a video with sound
     // only when it does so at once. The video itself is not loaded before that.
     let address = null;
-    const asked = this._url(event.video).then((url) => (address = url));
-    asked.catch(() => {});
+    let asked;
+    if (event.video) {
+      asked = this._url(event.video).then((url) => (address = url));
+      asked.catch(() => {});
+    } else {
+      const label = play.lastChild;
+      const saving = setTimeout(() => {
+        play.disabled = true;
+        label.data = this._text("saving");
+      }, 500);
+      asked = this._saved(event, () => host.isConnected)
+        .then((id) => this._url(id))
+        .then((url) => {
+          clearTimeout(saving);
+          address = url;
+          label.data = this._text("play");
+          play.disabled = false;
+        });
+      asked.catch(() => {
+        clearTimeout(saving);
+        failed();
+      });
+    }
     play.addEventListener("click", async () => {
       play.disabled = true;
       try {
@@ -468,7 +552,15 @@ class ImilabEc2ClipsCard extends HTMLElement {
   }
 }
 
-if (!customElements.get("imilab-ec2-clips-card")) {
+// Home Assistant swaps the registry of custom elements for its own while it
+// starts, and forgets the cards that were there before. When this file is the
+// faster one, it is run once more after that, under another address.
+if (!customElements.get("home-assistant") && !customElements.get("hc-main")) {
+  Promise.race([
+    customElements.whenDefined("home-assistant"),
+    customElements.whenDefined("hc-main"),
+  ]).then(() => import(`${import.meta.url}#started`));
+} else if (!customElements.get("imilab-ec2-clips-card")) {
   customElements.define("imilab-ec2-clips-card", ImilabEc2ClipsCard);
   window.customCards = window.customCards || [];
   window.customCards.push({

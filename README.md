@@ -218,9 +218,41 @@ media_dir: local          # if your media folder has another name in media_dirs
 - New clips show up by themselves, within half a minute of being saved.
 - The cameras record a plain picture. The card writes the date and time over it, a
   few seconds more or less; they are subtitles, so the player can turn them off.
-- After an update of the integration, reload the page without the cache (Ctrl+F5).
-  In the app, use *Reset frontend cache* in the debugging settings if the card is
-  missing.
+- The card is added to the resources of your dashboards. If you keep those in YAML,
+  it is loaded without them; reload the page without the cache (Ctrl+F5) after an
+  update then.
+
+A link can open one motion straight away: add `?clip=<folder>/<day>/<time>` to the
+address of a dashboard page that has the card. Together with the photo it makes a
+notification that opens what it is about. The *Last motion* sensor tells the end of
+the clip, and the files are named after its start, 32 seconds earlier:
+
+```yaml
+triggers:
+  - trigger: state
+    entity_id: sensor.balcony_camera_last_motion
+    to: null
+conditions:             # nothing old after a restart
+  - condition: template
+    value_template: >
+      {% set end = trigger.to_state.state | as_datetime(none) %}
+      {{ end is not none and (now() - end).total_seconds() < 600 }}
+actions:
+  - variables:
+      clip: >
+        balcony/{{ (as_local(as_datetime(trigger.to_state.state))
+        - timedelta(seconds=32)).strftime('%Y-%m-%d/%H-%M-%S') }}
+  - delay: 15           # the photo is saved a few seconds after the sensor
+  - action: notify.mobile_app_phone
+    data:
+      title: Motion on the balcony
+      message: The camera has seen something
+      data:
+        image: "/media/local/imilab_ec2/{{ clip }}.jpg"
+        clickAction: "/lovelace/cameras?clip={{ clip }}"
+```
+
+If the video is not saved yet, the photo is shown and the button waits for it.
 
 ## Internet outages
 

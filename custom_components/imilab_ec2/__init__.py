@@ -84,8 +84,33 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     )
     # Browsers keep the file, so its address has to change with every version.
     integration = await async_get_integration(hass, DOMAIN)
-    add_extra_js_url(hass, f"{CARD_URL}?v={integration.version}")
+    await _async_add_card(hass, f"{CARD_URL}?v={integration.version}")
     return True
+
+
+async def _async_add_card(hass: HomeAssistant, url: str) -> None:
+    """Have the dashboards load the card.
+
+    As a dashboard resource it is loaded once Home Assistant has started, and a
+    new version reaches the browsers at once. An extra module is written into the
+    start page, which they keep, and is loaded alongside Home Assistant itself.
+    """
+    lovelace = hass.data.get("lovelace")
+    resources = getattr(lovelace, "resources", None)
+    if resources is None and isinstance(lovelace, dict):  # before 2025.2
+        resources = lovelace.get("resources")
+    if not hasattr(resources, "async_create_item"):
+        # The resources are kept in YAML, which is not ours to change.
+        add_extra_js_url(hass, url)
+        return
+    await resources.async_get_info()  # loads them
+    data = {"res_type": "module", "url": url}
+    for item in resources.async_items():
+        if item.get("url", "").split("?")[0] == CARD_URL:
+            if item["url"] != url:
+                await resources.async_update_item(item["id"], data)
+            return
+    await resources.async_create_item(data)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: Ec2ConfigEntry) -> bool:
