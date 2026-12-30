@@ -355,6 +355,9 @@ hour, it is asked whether it is there, and once more ten minutes later before th
 sensor changes. Being asked wakes the camera for a second or two. This needs the
 gateway's miio token.
 
+The attribute `last_checked` says when that was last known, and `offline_since` when
+the camera was first found to be gone. The *Status* of the gateway has both as well.
+
 ```yaml
 triggers:
   - trigger: state

@@ -28,7 +28,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .camera import camera_device_info
 from .const import CONF_GATEWAY_DID, DOMAIN, GATEWAY_MODEL
-from .coordinator import GATEWAY_STATES, Ec2Coordinator, Ec2RuntimeData
+from .coordinator import GATEWAY, GATEWAY_STATES, Ec2Coordinator, Ec2RuntimeData
 from .go2rtc_manager import SIGNAL_P2P
 from .miio import CameraInfo
 from .settings import SD_STATES
@@ -185,6 +185,8 @@ class Ec2GatewayStatusSensor(CoordinatorEntity[Ec2Coordinator], SensorEntity):
         return {
             "diagnosis": self.coordinator.diagnosis,
             "cloud_error": self.coordinator.cloud_error,
+            "last_checked": self.coordinator.gateway_checked,
+            "offline_since": self.coordinator.journal.offline.get(GATEWAY),
             **self.coordinator.gateway_info,
         }
 

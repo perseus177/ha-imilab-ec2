@@ -56,6 +56,8 @@ class Journal:
         self.card_from = 0
         # Whether each camera answered the last time.
         self.answers: dict[str, bool] = {}
+        # Since when a camera, by its slug, or the gateway is known to be offline.
+        self.offline: dict[str, datetime] = {}
 
     async def async_load(self) -> None:
         data = await self._store.async_load() if self._store else None
@@ -79,6 +81,17 @@ class Journal:
         self.card_filled = set(data.get("card_filled", []))
         self.card_from = data.get("card_from", 0)
         self.answers = dict(data.get("answers", {}))
+        for name, moment in data.get("offline", {}).items():
+            if (parsed := dt_util.parse_datetime(moment)) is not None:
+                self.offline[name] = parsed
+
+    def note_offline(self, name: str, offline: bool) -> None:
+        """Remember when something went offline, until it is back."""
+        if offline and name not in self.offline:
+            self.offline[name] = dt_util.utcnow()
+        elif not offline and self.offline.pop(name, None) is None:
+            return
+        self.save()
 
     def add(self, text: str) -> None:
         self.lines.append(f"{dt_util.now():%Y-%m-%d %H:%M:%S} {text}")
@@ -105,4 +118,5 @@ class Journal:
             "card_filled": sorted(self.card_filled),
             "card_from": self.card_from,
             "answers": dict(self.answers),
+            "offline": {name: at.isoformat() for name, at in self.offline.items()},
         }

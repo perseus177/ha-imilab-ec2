@@ -54,6 +54,7 @@ class Alive:
         self._task: asyncio.Task[None] | None = None
         self._misses: dict[str, int] = {}
         self._ask_at: dict[str, datetime] = {}
+        self._asked_at: dict[str, datetime] = {}
         # Kept over a restart: whoever is told when a camera dies must not be told
         # again because Home Assistant has started.
         self._state = coordinator.journal.answers
@@ -62,6 +63,11 @@ class Alive:
     def state(self, slug: str) -> bool | None:
         """Whether the camera answers; None when that is not known."""
         return self._state.get(slug)
+
+    def last_checked(self, slug: str) -> datetime | None:
+        """When it was last known whether the camera is there."""
+        moments = (self._asked_at.get(slug), self._coordinator.last_heard(slug))
+        return max((moment for moment in moments if moment), default=None)
 
     @callback
     def async_check(self) -> None:
@@ -107,6 +113,7 @@ class Alive:
         except MiioError:
             _LOGGER.debug("Neither the gateway nor the camera %s answers", slug)
             return  # that says nothing about the camera
+        self._asked_at[slug] = now
         self._misses[slug] = self._misses.get(slug, 0) + 1
         _LOGGER.debug("%s does not answer (%d): %s", slug, self._misses[slug], err)
         if self._misses[slug] >= MISSES:
@@ -120,8 +127,12 @@ class Alive:
             self._ask_at.pop(slug, None)
         before = self._state.get(slug)
         if before is alive:
+            if not alive:
+                # Known from before the time was noted.
+                self._coordinator.journal.note_offline(slug, True)
             return
         self._state[slug] = alive
+        self._coordinator.journal.note_offline(slug, not alive)
         self._coordinator.journal.save()
         name = self._coordinator.name_for(slug)
         if not alive:

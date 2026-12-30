@@ -70,6 +70,8 @@ GATEWAY_ONLINE = "online"
 # Not reachable on the LAN, but the cloud still talks to it.
 GATEWAY_CLOUD_ONLY = "cloud_only"
 GATEWAY_OFFLINE = "offline"
+# What it is called in the diary, next to the slugs of the cameras.
+GATEWAY = "gateway"
 GATEWAY_STATES = [GATEWAY_ONLINE, GATEWAY_CLOUD_ONLY, GATEWAY_OFFLINE]
 # The uptime is read some time after it was measured; a start time that moved by
 # more than this means that the gateway has restarted.
@@ -298,6 +300,7 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
         self.event_reply: Any = None
         # One of GATEWAY_STATES, or None before the first read.
         self.gateway_state: str | None = None
+        self.gateway_checked: datetime | None = None
         # The gateway's last sign of life: when it was asked, and which device
         # id answered at its address, if any did.
         self._ping_at: float | None = None
@@ -517,6 +520,8 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
                 f"{self.gateway_name} gateway: {state} (was {self.gateway_state})"
             )
         self.gateway_state = state
+        self.gateway_checked = dt_util.utcnow()
+        self.journal.note_offline(GATEWAY, state == GATEWAY_OFFLINE)
 
     def _log_changes(self, cameras: dict[str, CameraInfo]) -> None:
         """Note every value that changed; warn once when a battery is low.

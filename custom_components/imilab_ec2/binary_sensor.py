@@ -106,4 +106,9 @@ class Ec2AnswersSensor(Ec2CameraBinarySensor):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        return {"last_sign_of_life": self.coordinator.last_heard(self._slug)}
+        alive = self._data.alive
+        return {
+            "last_sign_of_life": self.coordinator.last_heard(self._slug),
+            "last_checked": alive.last_checked(self._slug) if alive else None,
+            "offline_since": self.coordinator.journal.offline.get(self._slug),
+        }
