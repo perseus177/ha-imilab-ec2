@@ -138,7 +138,11 @@
         "name": "Low battery"
       },
       "answers": {
-        "name": "Answers"
+        "name": "Status",
+        "state": {
+          "on": "Online",
+          "off": "Offline"
+        }
       }
     },
     "button": {

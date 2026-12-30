@@ -349,10 +349,10 @@ the same at INFO level (`P2P key rotated ... was in use for between ...`).
 ## When a camera is gone
 
 The gateway does not say when it loses a camera; it goes on listing it with the last
-battery level. The *Answers* sensor tells: it turns off when the camera is off,
+battery level. The *Status* sensor of the camera tells: it is *Offline* when it is off,
 discharged, frozen or out of reach. If nothing has been heard from a camera for an
 hour, it is asked whether it is there, and once more ten minutes later before the
-sensor turns off. Being asked wakes the camera for a second or two. This needs the
+sensor changes. Being asked wakes the camera for a second or two. This needs the
 gateway's miio token.
 
 ```yaml
