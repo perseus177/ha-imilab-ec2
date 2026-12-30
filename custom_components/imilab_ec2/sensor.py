@@ -62,6 +62,8 @@ SENSORS: tuple[Ec2SensorDescription, ...] = (
                 "level_unchanged_since": c.battery(camera.slug).level_since,
                 # When the camera itself last said the level.
                 "read_from_camera_at": c.battery(camera.slug).asked_at,
+                # What the gateway shows, of unknown age; for comparison.
+                "level_from_gateway": c.gateway_level.get(camera.slug),
                 "may_be_outdated": c.battery_outdated(camera.slug),
             }
             if camera

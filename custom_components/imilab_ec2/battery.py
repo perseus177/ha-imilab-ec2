@@ -37,6 +37,8 @@ class BatteryRecord:
     # When the camera itself last said its level, in answer to a question. What
     # the gateway shows in between is what it was told at some earlier time.
     asked_at: datetime | None = None
+    # The level it said then.
+    own: int | None = None
 
     def read(
         self,
@@ -53,6 +55,7 @@ class BatteryRecord:
         if level is not None:
             if asked:
                 self.asked_at = now
+                self.own = level
             if self.level is not None and level != self.level:
                 self.level_since = now
                 if level > self.level:
@@ -102,7 +105,7 @@ class BatteryRecord:
     @classmethod
     def load(cls, data: dict[str, Any]) -> BatteryRecord:
         """Undo dump."""
-        record = cls(level=data.get("level"))
+        record = cls(level=data.get("level"), own=data.get("own"))
         for key in ("level_since", "charging_since", "low_since", "asked_at"):
             if moment := data.get(key):
                 setattr(record, key, datetime.fromisoformat(moment))

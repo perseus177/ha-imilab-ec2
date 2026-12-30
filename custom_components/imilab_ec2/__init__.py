@@ -223,15 +223,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: Ec2ConfigEntry) -> bool:
         entry.async_on_unload(card.async_cancel)
     backfill = Backfill(hass, entry, coordinator, recordings, cards)
     entry.runtime_data.backfill = backfill
-    alive = Alive(
-        hass,
-        entry,
-        coordinator,
-        gateway,
-        every=lambda: int(
-            shared_options(hass, entry).get(CONF_BATTERY_CHECK, DEFAULT_BATTERY_CHECK)
-        ),
-    )
+
+    def battery_hours() -> int:
+        """Hours between the battery readings, 0 where a camera can't be asked."""
+        if gateway is None:
+            return 0
+        options = shared_options(hass, entry)
+        return int(options.get(CONF_BATTERY_CHECK, DEFAULT_BATTERY_CHECK))
+
+    coordinator.battery_hours = battery_hours
+    alive = Alive(hass, entry, coordinator, gateway, every=battery_hours)
     entry.runtime_data.alive = alive
 
     # Before go2rtc starts, so that no stream event is missed.

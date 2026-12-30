@@ -24,7 +24,7 @@ import logging
 import time
 from collections import Counter
 from collections.abc import Callable
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -317,6 +317,11 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
         # Told when a camera has started to send video, by its slug.
         self.video_started: Callable[[str], None] | None = None
         self._low_battery: set[str] = set()
+        # Hours between the battery readings a camera is asked for, 0 for none.
+        # With readings the level shown is the camera's own word.
+        self.battery_hours: Callable[[], int] = lambda: 0
+        # The level the gateway shows for each camera, whatever is shown here.
+        self.gateway_level: dict[str, int] = {}
         # The latest low battery report, whether it still matters or not.
         self.last_low_battery: datetime | None = None
         self._low_check_at = 0.0
@@ -563,7 +568,7 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
                 slug: found.get(slug, camera) for slug, camera in self._fallback.items()
             }
         self.names = camera_names(list(found.values()), self.gateway_name)
-        self._log_changes(found)
+        self._log_changes(found, shown=self._prefer_camera(found))
         if self.live and self.config_entry is not None:
             # On the side: a gateway that leaves one of these questions
             # unanswered must not hold up the start.
@@ -583,12 +588,41 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
         self.gateway_checked = dt_util.utcnow()
         self.journal.note_offline(GATEWAY, state == GATEWAY_OFFLINE)
 
-    def _log_changes(self, cameras: dict[str, CameraInfo], asked: bool = False) -> None:
+    def _prefer_camera(self, found: dict[str, CameraInfo]) -> dict[str, int]:
+        """Show the level a camera said itself, not the one of the gateway.
+
+        The gateway shows what a camera reported at some time, up to hours ago,
+        and does not say when. A camera that is asked regularly says its level
+        with a time that is known, so that is the level to show, and the gateway's
+        would only put an older one in its place. The gateway's level is shown
+        where there are no readings: they are turned off, the gateway can't be
+        asked, or the camera has not answered yet.
+
+        Changes `found`, and returns what the gateway showed.
+        """
+        shown: dict[str, int] = {}
+        own = self.battery_hours() > 0
+        for slug, camera in list(found.items()):
+            if camera.battery is None:
+                continue
+            shown[slug] = self.gateway_level[slug] = camera.battery
+            level = self.battery(slug).own
+            if own and level is not None:
+                found[slug] = replace(camera, battery=level)
+        return shown
+
+    def _log_changes(
+        self,
+        cameras: dict[str, CameraInfo],
+        asked: bool = False,
+        shown: dict[str, int] | None = None,
+    ) -> None:
         """Note every value that changed; warn once when a battery is low.
 
         Only two real readings are compared; a change between them can only come
         from the camera, so it is a sign of life as well. `asked` says that the
-        camera has just said so itself.
+        camera has just said so itself, `shown` what the gateway showed where that
+        is not the level kept.
         """
         now = dt_util.utcnow()
         for slug, camera in cameras.items():
@@ -613,7 +647,7 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
                 self.journal.save()
             self.journal.note_reading(
                 slug,
-                camera.battery,
+                (shown or {}).get(slug, camera.battery),
                 camera.battery_status,
                 camera.wifi,
                 now,
@@ -898,7 +932,20 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
 
     def battery_outdated(self, slug: str) -> bool:
         """Whether the level shown is most likely an old one."""
-        return self.is_silent(slug) or self.battery(slug).outdated(dt_util.utcnow())
+        now = dt_util.utcnow()
+        if self.journal.answers.get(slug) is False:
+            return True  # the camera does not answer, so nobody has confirmed it
+        record = self.battery(slug)
+        hours = self.battery_hours()
+        # Its own word is shown, and it has missed a few readings.
+        if (
+            hours
+            and record.own is not None
+            and record.asked_at is not None
+            and now - record.asked_at > timedelta(hours=3 * hours)
+        ):
+            return True
+        return self.is_silent(slug) or record.outdated(now)
 
     async def _async_low_battery(
         self, cameras: dict[str, CameraInfo]
