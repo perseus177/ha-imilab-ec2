@@ -166,6 +166,14 @@
       "answer_time": {
         "name": "Answer time"
       },
+      "charging_state": {
+        "name": "Charging state",
+        "state": {
+          "on_battery": "On battery",
+          "charging": "Charging",
+          "charged": "Charged"
+        }
+      },
       "last_motion": {
         "name": "Last motion"
       },

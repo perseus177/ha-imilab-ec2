@@ -38,6 +38,7 @@ from .backfill import Backfill
 from .battery import LOW, BatteryRecord
 from .card import SdCard
 from .const import (
+    AWAKE_ANSWER,
     DOMAIN,
     EVENT_INTERVAL,
     EVENT_LOOKBACK_DAYS,
@@ -433,19 +434,29 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
         if _as_level(raw.get("battery")) is None:
             return  # not the answer of a camera
         self._log_changes({slug: camera}, asked=True, took=took)
+        # Only what this answer says itself: the rest of `camera` is older.
+        level = _as_level(raw.get("wifi"))
+        if took is not None and took[0] < AWAKE_ANSWER and level is not None:
+            self.journal.signals[slug] = (level, dt_util.utcnow())
+            self.journal.save()
         self.data[slug] = camera
         self.async_update_listeners()
 
-    def signal_read_at(self, slug: str) -> datetime | None:
-        """When the Wi-Fi level shown was last told.
+    def signal(self, camera: CameraInfo) -> tuple[int | None, datetime | None]:
+        """The Wi-Fi level to show for a camera, and when it was told.
 
-        By the camera when it was asked, or by the list of the gateway when it
-        changed there. A question the camera left unanswered tells nothing.
+        A camera that is woken only to be asked reports a better signal than the
+        one it has while it sends video: seen at a camera that said "weak" each
+        time it was watched and "strong" in between. So what counts is what it
+        said while it was awake. Until it has, there is only what it last
+        reported, asleep or not: to the question, or in the list of the gateway.
         """
-        for item in reversed(self.journal.readings.get(slug, ())):
+        if (kept := self.journal.signals.get(camera.slug)) is not None:
+            return kept
+        for item in reversed(self.journal.readings.get(camera.slug, ())):
             if item[3] is not None:
-                return dt_util.parse_datetime(item[0])
-        return None
+                return camera.wifi, dt_util.parse_datetime(item[0])
+        return camera.wifi, None
 
     def last_answer(self, slug: str) -> dict[str, Any]:
         """How the camera answered when it was last asked itself.
@@ -482,9 +493,9 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
             )
             if camera.charging is not None:
                 parts.append("on its charger" if camera.charging else "not charging")
-            if camera.wifi is not None:
-                strength = WIFI_STRENGTH.get(camera.wifi, "unknown")
-                parts.append(f"Wi-Fi {strength} (level {camera.wifi})")
+            if (level := self.signal(camera)[0]) is not None:
+                strength = WIFI_STRENGTH.get(level, "unknown")
+                parts.append(f"Wi-Fi {strength} (level {level})")
         # The event history belongs to the gateway, not to one of its cameras.
         if len(self.data or {}) == 1 and self.last_motion:
             parts.append(f"last motion {_local(self.last_motion)}")

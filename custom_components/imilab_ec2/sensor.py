@@ -35,7 +35,7 @@ from .camera import camera_device_info
 from .const import CONF_GATEWAY_DID, DOMAIN, GATEWAY_MODEL
 from .coordinator import GATEWAY, GATEWAY_STATES, Ec2Coordinator, Ec2RuntimeData
 from .go2rtc_manager import SIGNAL_P2P
-from .miio import WIFI_STRENGTH, CameraInfo
+from .miio import CHARGE_STATES, WIFI_STRENGTH, CameraInfo
 from .settings import SD_STATES
 from .stream_health import STATES
 
@@ -78,17 +78,38 @@ SENSORS: tuple[Ec2SensorDescription, ...] = (
     Ec2SensorDescription(
         key="wifi",
         translation_key="wifi",
-        # The signal of the gateway as the camera hears it, in the three steps
-        # the gateway makes of it; `level` is the number it reports, `read_at`
-        # when that was last told.
+        # The signal of the gateway as the camera hears it while it is awake, in
+        # the three steps the gateway makes of it; see Ec2Coordinator.signal.
+        # `level` is the number behind it, `read_at` when the camera said so,
+        # `last_reported_level` what it reported last, awake or not.
         device_class=SensorDeviceClass.ENUM,
         options=list(WIFI_STRENGTH.values()),
         entity_category=EntityCategory.DIAGNOSTIC,
-        value=lambda _c, camera: WIFI_STRENGTH.get(camera.wifi) if camera else None,
+        value=lambda c, camera: (
+            WIFI_STRENGTH.get(c.signal(camera)[0]) if camera else None
+        ),
         attributes=lambda c, camera: (
-            {"level": camera.wifi, "read_at": c.signal_read_at(camera.slug)}
+            {
+                "level": c.signal(camera)[0],
+                "read_at": c.signal(camera)[1],
+                "last_reported_level": camera.wifi,
+            }
             if camera
             else {}
+        ),
+    ),
+    Ec2SensorDescription(
+        key="charging_state",
+        translation_key="charging_state",
+        # More than the charging sensor says: whether the battery is still being
+        # charged or is full. Unknown for a camera nobody has heard from in
+        # days, like that one.
+        device_class=SensorDeviceClass.ENUM,
+        options=list(CHARGE_STATES.values()),
+        value=lambda c, camera: (
+            CHARGE_STATES.get(camera.battery_status)
+            if camera and not c.is_silent(camera.slug)
+            else None
         ),
     ),
     Ec2SensorDescription(

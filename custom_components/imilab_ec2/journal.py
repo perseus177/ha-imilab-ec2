@@ -17,7 +17,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .battery import BatteryRecord
-from .const import DOMAIN
+from .const import AWAKE_ANSWER, DOMAIN
 
 STORE_VERSION = 1
 SAVE_DELAY = 30
@@ -73,6 +73,8 @@ class Journal:
         # has two more: how many seconds it took to answer, and at which attempt.
         # A question it left unanswered is kept as well ("no answer").
         self.readings: dict[str, deque[list[Any]]] = {}
+        # The Wi-Fi level each camera last reported while it was awake, and when.
+        self.signals: dict[str, tuple[int, datetime]] = {}
 
     async def async_load(self) -> None:
         data = await self._store.async_load() if self._store else None
@@ -101,6 +103,21 @@ class Journal:
                 self.offline[name] = parsed
         for slug, items in data.get("readings", {}).items():
             self.readings[slug] = deque(items, maxlen=READINGS)
+        for slug, (level, moment) in data.get("signals", {}).items():
+            if (parsed := dt_util.parse_datetime(moment)) is not None:
+                self.signals[slug] = (level, parsed)
+        if "signals" not in data:
+            # From before that was kept: the readings tell which answers came
+            # from a camera that was awake.
+            for slug, items in self.readings.items():
+                for item in reversed(items):
+                    awake = (
+                        len(item) > 5 and item[4] == CAMERA and item[5] < AWAKE_ANSWER
+                    )
+                    parsed = dt_util.parse_datetime(item[0]) if awake else None
+                    if parsed is not None and item[3] is not None:
+                        self.signals[slug] = (item[3], parsed)
+                        break
 
     def note_reading(
         self,
@@ -184,4 +201,8 @@ class Journal:
             "answers": dict(self.answers),
             "offline": {name: at.isoformat() for name, at in self.offline.items()},
             "readings": {slug: list(items) for slug, items in self.readings.items()},
+            "signals": {
+                slug: [level, moment.isoformat()]
+                for slug, (level, moment) in self.signals.items()
+            },
         }

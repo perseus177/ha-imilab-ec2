@@ -128,3 +128,7 @@ QUALITY_LABELS: Final = {
 # Waking a battery camera and negotiating P2P takes a while; this is normal and
 # must not be mistaken for a failure.
 COLD_START_SECONDS: Final = 20
+
+# A camera that is awake answers in a tenth of a second, one that had to be woken
+# takes more than a second.
+AWAKE_ANSWER = 0.5

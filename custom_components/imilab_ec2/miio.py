@@ -130,6 +130,10 @@ class CameraInfo:
 # 0 it never gives. The Mi Home app has pictures for 0 to 2 only, so it shows
 # nothing at all where the signal is weak.
 WIFI_STRENGTH = {1: "strong", 2: "medium", 3: "weak"}
+# `battery_status`, which the gateway puts together from two flags of the camera
+# (the same firmware, LiveChannel::HandleBatteryEvent): no charger; on the charger
+# and charging; on the charger and done.
+CHARGE_STATES = {1: "on_battery", 2: "charging", 3: "charged"}
 
 
 def _as_int(value: Any) -> int | None:

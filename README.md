@@ -361,6 +361,8 @@ the same at INFO level (`P2P key rotated ... was in use for between ...`).
   whatever level is shown, and the integration looks for that every ten minutes. The
   sensor stays on until the camera has been on its charger. With several cameras on
   one gateway the report can't be told apart, and only the level counts.
+* **The *Charging state* sensor tells the two apart:** *On battery*, *Charging*, and
+  *Charged* once the camera is on its charger and the battery is full.
 * **The *Charging* sensor means "on the charger".** It stays on when the battery
   is full, may be half an hour late, and is unknown for a camera nobody has heard
   from in two days.
@@ -388,10 +390,16 @@ the camera was first found to be gone. The *Status* of the gateway has both as w
 **How well do the camera and its gateway hear each other?** The sensor *WiFi signal*
 says how strongly the camera hears its gateway: *Strong* from -50 dBm up, *Medium* down
 to -70 dBm, *Weak* below that. These are the three steps the gateway makes of what the
-camera measures; the attribute `level` is the number it reports, 1, 2 or 3, the lower
-the better, and `read_at` when that was last told. The signal of a camera that does
-not move can go from *Strong* to *Weak* within the hour. The Mi Home app shows no signal picture at all where it is weak. A camera
-that is often at *Weak* is the one that will go missing. The diagnostic sensor
+camera measures; the attribute `level` is the number behind it, 1, 2 or 3, the lower
+the better. The Mi Home app shows no signal picture at all where it is weak.
+
+What counts is what the camera reports while it is awake, which is when it sends
+video: a camera that is woken only to be asked can report *Strong* where it has *Weak*
+as soon as somebody watches it. So the sensor keeps the level the camera gave while it
+was awake, with its time in `read_at`, and changes when the camera is next watched;
+`last_reported_level` is what it reported last, awake or not. Until a camera has been
+watched once, the sensor shows that. A camera that is at *Weak* is the one that will
+go missing. The diagnostic sensor
 *Answer time* says how long the camera took to answer when it was last asked for its
 battery. A camera that is asleep answers in a second or two, one that is sending video
 in a tenth of that. More, or a sensor that is unavailable because the question went
