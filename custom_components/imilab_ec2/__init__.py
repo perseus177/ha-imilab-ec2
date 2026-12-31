@@ -294,6 +294,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: Ec2ConfigEntry) -> bool:
     entry.async_on_unload(coordinator.async_add_listener(recordings.async_check))
     entry.async_on_unload(coordinator.async_add_listener(people.async_check))
     entry.async_on_unload(coordinator.async_add_listener(backfill.async_check))
+    for card in cards.values():
+        entry.async_on_unload(coordinator.async_add_listener(card.async_keep_listed))
     entry.async_on_unload(coordinator.async_add_listener(alive.async_check))
     recordings.async_check()
     people.async_check()

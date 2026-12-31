@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from homeassistant.components.sensor import (
@@ -228,10 +228,17 @@ class Ec2GatewayStatusSensor(CoordinatorEntity[Ec2Coordinator], SensorEntity):
 SD_OPTIONS = [*SD_STATES.values(), "unknown_state"]
 
 
+def _moment(stamp: int | None) -> datetime | None:
+    """A time on the card, which counts in seconds."""
+    return datetime.fromtimestamp(stamp, tz=UTC) if stamp else None
+
+
 class Ec2SdCardSensor(CoordinatorEntity[Ec2Coordinator], SensorEntity):
     """The SD card in the gateway, which records as well when there is one.
 
-    Next to nothing free is normal: the oldest recordings make room.
+    Next to nothing free is normal: the oldest recordings make room. So what
+    tells more is how many recordings there are and how far back they go, which
+    the list of the card says; it is read every few hours, without the camera.
     """
 
     _attr_has_entity_name = True
@@ -262,7 +269,22 @@ class Ec2SdCardSensor(CoordinatorEntity[Ec2Coordinator], SensorEntity):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         card = self.coordinator.settings.sd_card
-        return {"total_mb": card[1], "free_mb": card[2]} if card else {}
+        attributes: dict[str, Any] = (
+            {"total_mb": card[1], "free_mb": card[2]} if card else {}
+        )
+        # Each camera has its own recordings on the one card.
+        contents = [card.content() for card in self._data.cards.values()]
+        if contents and all(contents):
+            oldest = min((c["oldest"] for c in contents if c["oldest"]), default=None)
+            newest = max((c["newest"] for c in contents if c["newest"]), default=None)
+            attributes |= {
+                "recordings": sum(c["recordings"] for c in contents),
+                "oldest_recording": _moment(oldest),
+                "newest_recording": _moment(newest),
+                "recorded_hours": round(sum(c["seconds"] for c in contents) / 3600, 1),
+                "recordings_counted_at": min(c["listed"] for c in contents),
+            }
+        return attributes
 
 
 class Ec2GatewayKeySensor(SensorEntity):

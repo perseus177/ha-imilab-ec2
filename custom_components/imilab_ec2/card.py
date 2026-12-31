@@ -16,9 +16,11 @@ import logging
 import time
 from collections import OrderedDict
 from collections.abc import AsyncIterator
-from typing import TYPE_CHECKING
+from datetime import datetime
+from typing import TYPE_CHECKING, Any
 
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.util import dt as dt_util
 
 from .go2rtc_manager import CardBusy, Go2rtcError
 
@@ -35,6 +37,13 @@ LIST_TTL = 120
 KEEP_PLAYED = 6
 # How long to wait for the previous reading of the card to end.
 BUSY_TRIES = 8
+# The sensor of the card says how many recordings there are and how far back they
+# go. For that the list is read a minute after the start and whenever nobody has
+# read it for this long; after a reading that failed, a while later, and later
+# still each time it fails again.
+CONTENT_FIRST = 60
+CONTENT_TTL = 6 * 3600
+CONTENT_RETRY = 600
 
 
 class Playback:
@@ -97,7 +106,12 @@ class SdCard:
         self._mac = mac
         self._list: dict[int, int] = {}
         self._listed_at: float | None = None
+        # The same moment by the clock, for whoever is shown what is on the card.
+        self.listed: datetime | None = None
         self._list_lock = asyncio.Lock()
+        self._content_task: asyncio.Task[None] | None = None
+        self._content_at = time.monotonic() + CONTENT_FIRST
+        self._content_failures = 0
         self._played: OrderedDict[int, Playback] = OrderedDict()
         self._task: asyncio.Task[None] | None = None
         self._play_lock = asyncio.Lock()
@@ -113,7 +127,47 @@ class SdCard:
                 )
                 self._list = dict(sorted(reply))
                 self._listed_at = time.monotonic()
+                self.listed = dt_util.utcnow()
             return self._list
+
+    def content(self) -> dict[str, Any] | None:
+        """What is on the card, as the list last read says; None before that."""
+        if self.listed is None:
+            return None
+        return {
+            "recordings": len(self._list),
+            "oldest": min(self._list, default=None),
+            "newest": max(self._list, default=None),
+            "seconds": sum(self._list.values()),
+            "listed": self.listed,
+        }
+
+    @callback
+    def async_keep_listed(self) -> None:
+        """Read the list when nobody has for hours, for the sensor of the card."""
+        now = time.monotonic()
+        if self._content_task is not None and not self._content_task.done():
+            return
+        if now < self._content_at:
+            return
+        if self._listed_at is not None and now - self._listed_at < CONTENT_TTL:
+            return
+        self._content_task = self._hass.async_create_background_task(
+            self._async_read_content(), f"SD card {self._mac} content"
+        )
+
+    async def _async_read_content(self) -> None:
+        try:
+            await self.async_list(max_age=CONTENT_TTL)
+        except Go2rtcError as err:
+            # Somebody is watching the camera, or the card cannot be read now.
+            _LOGGER.debug("SD card: no list for the sensor: %s", err)
+            self._content_failures += 1
+            pause = min(CONTENT_RETRY * 2 ** (self._content_failures - 1), CONTENT_TTL)
+        else:
+            self._content_failures = 0
+            pause = CONTENT_RETRY
+        self._content_at = time.monotonic() + pause
 
     async def _async_patiently(self, call):
         """The gateway needs a moment to let go of the previous reading."""
@@ -188,3 +242,5 @@ class SdCard:
     def async_cancel(self) -> None:
         if self._task is not None:
             self._task.cancel()
+        if self._content_task is not None:
+            self._content_task.cancel()
