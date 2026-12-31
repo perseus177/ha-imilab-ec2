@@ -272,7 +272,9 @@ What the Mi Home app sets, as entities you can use in automations:
 | *Motion detection from*, *until* | The time of the day it is on |
 | *Clip length* | 10 to 30 seconds; a shorter clip saves battery. The times of the clips are right for 30 seconds; with a shorter one they show a little too early |
 | *Low battery level* | At which level the cameras report a low battery |
-| *SD card* | The state of the card in the gateway, with its size and free space (`total_mb`, `free_mb`) and what is on it: `recordings`, `oldest_recording`, `newest_recording` and `recorded_hours`. Hardly anything free is normal, the oldest recordings make room; how far back they go tells more. The recordings are counted a minute after the start and then every six hours, which does not wake the camera |
+| *SD card status* | The state of the card in the gateway |
+| *SD card size*, *SD card free space* | As the gateway says. Hardly anything free is normal, the oldest recordings make room |
+| *SD card recordings*, *SD card oldest recording*, *SD card newest recording*, *SD card recorded time* | What is on the card; how far back it goes tells more than the free space. Counted a minute after the start and then every six hours, which does not wake the camera |
 
 The gateway keeps these settings, so changing them does not wake the camera. They are
 read every half an hour; a change made in Mi Home shows after that. Night vision is not

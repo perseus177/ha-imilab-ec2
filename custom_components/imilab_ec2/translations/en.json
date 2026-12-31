@@ -198,8 +198,26 @@
       "last_person": {
         "name": "Last person"
       },
+      "sd_card_size": {
+        "name": "SD card size"
+      },
+      "sd_card_free": {
+        "name": "SD card free space"
+      },
+      "sd_card_recordings": {
+        "name": "SD card recordings"
+      },
+      "sd_card_oldest": {
+        "name": "SD card oldest recording"
+      },
+      "sd_card_newest": {
+        "name": "SD card newest recording"
+      },
+      "sd_card_recorded": {
+        "name": "SD card recorded time"
+      },
       "sd_card": {
-        "name": "SD card",
+        "name": "SD card status",
         "state": {
           "ok": "OK",
           "missing": "No card",

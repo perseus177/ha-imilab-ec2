@@ -19,7 +19,12 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfTime
+from homeassistant.const import (
+    PERCENTAGE,
+    EntityCategory,
+    UnitOfInformation,
+    UnitOfTime,
+)
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -142,6 +147,9 @@ async def async_setup_entry(
     entities += [Ec2StreamStatusSensor(data, slug) for slug in slugs]
     entities.append(Ec2GatewayStatusSensor(data, entry.title))
     entities.append(Ec2SdCardSensor(data, entry.title))
+    entities += [
+        Ec2CardSensor(data, entry.title, description) for description in CARD_SENSORS
+    ]
     entities.append(
         Ec2GatewayKeySensor(data, entry.title, str(entry.data[CONF_GATEWAY_DID]))
     )
@@ -234,11 +242,10 @@ def _moment(stamp: int | None) -> datetime | None:
 
 
 class Ec2SdCardSensor(CoordinatorEntity[Ec2Coordinator], SensorEntity):
-    """The SD card in the gateway, which records as well when there is one.
+    """The state of the SD card in the gateway, which records when there is one.
 
-    Next to nothing free is normal: the oldest recordings make room. So what
-    tells more is how many recordings there are and how far back they go, which
-    the list of the card says; it is read every few hours, without the camera.
+    What else there is to say about the card has sensors of its own, see
+    CARD_SENSORS.
     """
 
     _attr_has_entity_name = True
@@ -269,22 +276,128 @@ class Ec2SdCardSensor(CoordinatorEntity[Ec2Coordinator], SensorEntity):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         card = self.coordinator.settings.sd_card
-        attributes: dict[str, Any] = (
-            {"total_mb": card[1], "free_mb": card[2]} if card else {}
-        )
-        # Each camera has its own recordings on the one card.
-        contents = [card.content() for card in self._data.cards.values()]
-        if contents and all(contents):
-            oldest = min((c["oldest"] for c in contents if c["oldest"]), default=None)
-            newest = max((c["newest"] for c in contents if c["newest"]), default=None)
-            attributes |= {
-                "recordings": sum(c["recordings"] for c in contents),
-                "oldest_recording": _moment(oldest),
-                "newest_recording": _moment(newest),
-                "recorded_hours": round(sum(c["seconds"] for c in contents) / 3600, 1),
-                "recordings_counted_at": min(c["listed"] for c in contents),
-            }
-        return attributes
+        return {"total_mb": card[1], "free_mb": card[2]} if card else {}
+
+
+def _storage(data: Ec2RuntimeData, index: int) -> int | None:
+    """The size of the card or what is free on it, in MB, as the gateway says."""
+    card = data.coordinator.settings.sd_card
+    return card[index] if card else None
+
+
+def card_content(data: Ec2RuntimeData) -> dict[str, Any] | None:
+    """What is on the card, as its list says; None until that has been read.
+
+    Each camera has its own recordings on the one card, so with several of them
+    it takes the lists of all.
+    """
+    contents = [card.content() for card in data.cards.values()]
+    if not contents or not all(contents):
+        return None
+    return {
+        "recordings": sum(c["recordings"] for c in contents),
+        "oldest": _moment(
+            min((c["oldest"] for c in contents if c["oldest"]), default=None)
+        ),
+        "newest": _moment(
+            max((c["newest"] for c in contents if c["newest"]), default=None)
+        ),
+        "hours": round(sum(c["seconds"] for c in contents) / 3600, 1),
+        "listed": min(c["listed"] for c in contents),
+    }
+
+
+@dataclass(frozen=True, kw_only=True)
+class Ec2CardDescription(SensorEntityDescription):
+    """How to read one thing about the SD card."""
+
+    value: Callable[[Ec2RuntimeData], Any]
+
+
+# Next to nothing free is normal: the oldest recordings make room. What tells
+# more is how many recordings there are and how far back they go, which the list
+# of the card says; it is read every few hours, without the camera.
+CARD_SENSORS: tuple[Ec2CardDescription, ...] = (
+    Ec2CardDescription(
+        key="sd_card_size",
+        translation_key="sd_card_size",
+        device_class=SensorDeviceClass.DATA_SIZE,
+        native_unit_of_measurement=UnitOfInformation.MEGABYTES,
+        suggested_unit_of_measurement=UnitOfInformation.GIGABYTES,
+        suggested_display_precision=1,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value=lambda data: _storage(data, 1),
+    ),
+    Ec2CardDescription(
+        key="sd_card_free",
+        translation_key="sd_card_free",
+        device_class=SensorDeviceClass.DATA_SIZE,
+        native_unit_of_measurement=UnitOfInformation.MEGABYTES,
+        suggested_display_precision=0,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value=lambda data: _storage(data, 2),
+    ),
+    Ec2CardDescription(
+        key="sd_card_recordings",
+        translation_key="sd_card_recordings",
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value=lambda data: (card_content(data) or {}).get("recordings"),
+    ),
+    Ec2CardDescription(
+        key="sd_card_oldest",
+        translation_key="sd_card_oldest",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value=lambda data: (card_content(data) or {}).get("oldest"),
+    ),
+    Ec2CardDescription(
+        key="sd_card_newest",
+        translation_key="sd_card_newest",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value=lambda data: (card_content(data) or {}).get("newest"),
+    ),
+    Ec2CardDescription(
+        key="sd_card_recorded",
+        translation_key="sd_card_recorded",
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.HOURS,
+        suggested_display_precision=1,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value=lambda data: (card_content(data) or {}).get("hours"),
+    ),
+)
+
+
+class Ec2CardSensor(CoordinatorEntity[Ec2Coordinator], SensorEntity):
+    """One thing about the SD card in the gateway."""
+
+    _attr_has_entity_name = True
+    entity_description: Ec2CardDescription
+
+    def __init__(
+        self, data: Ec2RuntimeData, title: str, description: Ec2CardDescription
+    ) -> None:
+        super().__init__(data.coordinator)
+        self.entity_description = description
+        self._data = data
+        self._title = title
+        self._attr_unique_id = f"{data.gateway_id}_{description.key}"
+
+    @property
+    def device_info(self) -> DeviceInfo:
+        return gateway_device_info(self._data, self._title)
+
+    @property
+    def available(self) -> bool:
+        return super().available and self.native_value is not None
+
+    @property
+    def native_value(self) -> int | float | datetime | None:
+        return self.entity_description.value(self._data)
 
 
 class Ec2GatewayKeySensor(SensorEntity):
