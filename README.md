@@ -389,7 +389,8 @@ the camera was first found to be gone. The *Status* of the gateway has both as w
 says how strongly the camera hears its gateway: *Strong* from -50 dBm up, *Medium* down
 to -70 dBm, *Weak* below that. These are the three steps the gateway makes of what the
 camera measures; the attribute `level` is the number it reports, 1, 2 or 3, the lower
-the better. The Mi Home app shows no signal picture at all where it is weak. A camera
+the better, and `read_at` when that was last told. The signal of a camera that does
+not move can go from *Strong* to *Weak* within the hour. The Mi Home app shows no signal picture at all where it is weak. A camera
 that is often at *Weak* is the one that will go missing. The diagnostic sensor
 *Answer time* says how long the camera took to answer when it was last asked for its
 battery. A camera that is asleep answers in a second or two, one that is sending video

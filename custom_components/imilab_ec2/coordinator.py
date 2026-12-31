@@ -436,6 +436,17 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
         self.data[slug] = camera
         self.async_update_listeners()
 
+    def signal_read_at(self, slug: str) -> datetime | None:
+        """When the Wi-Fi level shown was last told.
+
+        By the camera when it was asked, or by the list of the gateway when it
+        changed there. A question the camera left unanswered tells nothing.
+        """
+        for item in reversed(self.journal.readings.get(slug, ())):
+            if item[3] is not None:
+                return dt_util.parse_datetime(item[0])
+        return None
+
     def last_answer(self, slug: str) -> dict[str, Any]:
         """How the camera answered when it was last asked itself.
 

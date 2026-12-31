@@ -79,12 +79,17 @@ SENSORS: tuple[Ec2SensorDescription, ...] = (
         key="wifi",
         translation_key="wifi",
         # The signal of the gateway as the camera hears it, in the three steps
-        # the gateway makes of it; `level` is the number it reports.
+        # the gateway makes of it; `level` is the number it reports, `read_at`
+        # when that was last told.
         device_class=SensorDeviceClass.ENUM,
         options=list(WIFI_STRENGTH.values()),
         entity_category=EntityCategory.DIAGNOSTIC,
         value=lambda _c, camera: WIFI_STRENGTH.get(camera.wifi) if camera else None,
-        attributes=lambda _c, camera: {"level": camera.wifi} if camera else {},
+        attributes=lambda c, camera: (
+            {"level": camera.wifi, "read_at": c.signal_read_at(camera.slug)}
+            if camera
+            else {}
+        ),
     ),
     Ec2SensorDescription(
         key="answer_time",
