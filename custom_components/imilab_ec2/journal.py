@@ -24,6 +24,12 @@ SAVE_DELAY = 30
 LINES = 1000
 # Readings of the battery and the Wi-Fi kept for each camera.
 READINGS = 1000
+# Where a reading came from: the camera said so itself when it was asked, the
+# gateway showed what it had been told before, or the camera was asked and stayed
+# silent.
+CAMERA = "camera"
+LISTED = "gateway"
+NO_ANSWER = "no answer"
 
 
 def journal_store(hass: HomeAssistant, entry_id: str) -> Store[dict[str, Any]]:
@@ -63,7 +69,9 @@ class Journal:
         # What is left to look at when a camera has gone silent: for each one its
         # battery level, battery_status and Wi-Fi level with the time, and whether
         # the camera said so itself at that moment ("camera") or the gateway showed
-        # what it had been told before ("gateway").
+        # what it had been told before ("gateway"). What the camera said itself
+        # has two more: how many seconds it took to answer, and at which attempt.
+        # A question it left unanswered is kept as well ("no answer").
         self.readings: dict[str, deque[list[Any]]] = {}
 
     async def async_load(self) -> None:
@@ -103,15 +111,43 @@ class Journal:
         moment: datetime,
         *,
         asked: bool,
+        took: tuple[float, int] | None = None,
     ) -> None:
-        """Keep a reading: every one of the camera's own, others when they differ."""
+        """Keep a reading: every one of the camera's own, others when they differ.
+
+        `took` is how long the camera needed to answer, and at which attempt.
+        """
         items = self.readings.setdefault(slug, deque(maxlen=READINGS))
         values = [level, status, wifi]
-        if not asked and items and items[-1][1:4] == values:
-            return
-        source = "camera" if asked else "gateway"
-        items.append([moment.isoformat(timespec="seconds"), *values, source])
+        if not asked:
+            # A question in between that went unanswered is not a reading.
+            last = next((item for item in reversed(items) if item[4] != NO_ANSWER), [])
+            if last[1:4] == values:
+                return
+        item = [
+            moment.isoformat(timespec="seconds"),
+            *values,
+            CAMERA if asked else LISTED,
+        ]
+        if asked and took is not None:
+            item += took
+        items.append(item)
         self.save()
+
+    def note_no_answer(self, slug: str, moment: datetime) -> None:
+        """Keep that the camera was asked and stayed silent."""
+        items = self.readings.setdefault(slug, deque(maxlen=READINGS))
+        items.append(
+            [moment.isoformat(timespec="seconds"), None, None, None, NO_ANSWER]
+        )
+        self.save()
+
+    def last_asked(self, slug: str) -> list[Any] | None:
+        """The last time the camera itself was asked, answered or not."""
+        for item in reversed(self.readings.get(slug, ())):
+            if item[4] != LISTED:
+                return item
+        return None
 
     def note_offline(self, name: str, offline: bool) -> None:
         """Remember when something went offline, until it is back."""

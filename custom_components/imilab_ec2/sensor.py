@@ -19,7 +19,7 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import PERCENTAGE, EntityCategory
+from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfTime
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -80,6 +80,31 @@ SENSORS: tuple[Ec2SensorDescription, ...] = (
         value=lambda _c, camera: camera.wifi if camera else None,
     ),
     Ec2SensorDescription(
+        key="answer_time",
+        translation_key="answer_time",
+        # How long the camera took to answer when it was last asked for its
+        # battery. Finer than the Wi-Fi level, which has four steps: a camera
+        # that is asleep needs a second or two, more means that it and its
+        # gateway hear each other badly. Unavailable while it does not answer.
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.SECONDS,
+        suggested_display_precision=1,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value=lambda c, camera: (
+            c.last_answer(camera.slug).get("seconds") if camera else None
+        ),
+        attributes=lambda c, camera: (
+            {
+                key: value
+                for key, value in c.last_answer(camera.slug).items()
+                if key != "seconds"
+            }
+            if camera
+            else {}
+        ),
+    ),
+    Ec2SensorDescription(
         key="last_motion",
         translation_key="last_motion",
         device_class=SensorDeviceClass.TIMESTAMP,
@@ -111,6 +136,8 @@ async def async_setup_entry(
         # The event list belongs to the gateway, not to one camera; it can be
         # pinned on a camera only when there is just one.
         if description.key not in ("last_motion", "last_person") or len(slugs) == 1
+        # A camera can be asked only with the miio token of its gateway.
+        if description.key != "answer_time" or (data.alive and data.alive.can_ask)
     ]
     entities += [Ec2StreamStatusSensor(data, slug) for slug in slugs]
     entities.append(Ec2GatewayStatusSensor(data, entry.title))
@@ -191,6 +218,8 @@ class Ec2GatewayStatusSensor(CoordinatorEntity[Ec2Coordinator], SensorEntity):
             "cloud_error": self.coordinator.cloud_error,
             "last_checked": self.coordinator.gateway_checked,
             "offline_since": self.coordinator.journal.offline.get(GATEWAY),
+            # When it last started, as its uptime said when that was noticed.
+            "started_at": self.coordinator.journal.gateway_boot,
             **self.coordinator.gateway_info,
         }
 
@@ -321,7 +350,7 @@ class Ec2Sensor(CoordinatorEntity[Ec2Coordinator], SensorEntity):
         return super().available and self.native_value is not None
 
     @property
-    def native_value(self) -> int | datetime | None:
+    def native_value(self) -> int | float | datetime | None:
         return self.entity_description.value(self.coordinator, self._camera)
 
     @property

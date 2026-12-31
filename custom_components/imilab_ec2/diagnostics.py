@@ -62,6 +62,9 @@ async def async_get_config_entry_diagnostics(
         "last_update_success": coordinator.last_update_success,
         "state": coordinator.gateway_state,
         **coordinator.gateway_info,
+        "started_at": boot.isoformat()
+        if (boot := coordinator.journal.gateway_boot)
+        else None,
         "last_error": coordinator.last_error,
         "diagnosis": coordinator.diagnosis,
         "source": coordinator.source,

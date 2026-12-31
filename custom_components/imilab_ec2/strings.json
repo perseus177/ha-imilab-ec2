@@ -158,6 +158,9 @@
       "wifi": {
         "name": "WiFi signal"
       },
+      "answer_time": {
+        "name": "Answer time"
+      },
       "last_motion": {
         "name": "Last motion"
       },

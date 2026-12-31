@@ -383,6 +383,19 @@ has lost its gateway.
 The attribute `last_checked` says when that was last known, and `offline_since` when
 the camera was first found to be gone. The *Status* of the gateway has both as well.
 
+**How well do the camera and its gateway hear each other?** The Wi-Fi level has four
+steps and says little. The diagnostic sensor *Answer time* says how long the camera
+took to answer when it was last asked for its battery, with the attempt that got
+through as the attribute `attempt`. A camera that is asleep answers in a second or
+two, one that is sending video in a tenth of that. More, an answer only at the second
+or third attempt, or a sensor that is unavailable because the question went unanswered,
+points at a poor connection between the two. The `readings` in the diagnostics keep
+all of it, lost questions included (`no answer`), and `gateway_calls` counts how often
+the gateway itself left a request unanswered, for comparison.
+
+**Did the gateway restart?** Its *Status* has the attribute `started_at`, and the diary
+gets a line with the time whenever the gateway is found to have started anew.
+
 ```yaml
 triggers:
   - trigger: state

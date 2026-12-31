@@ -94,6 +94,11 @@ class Alive:
             if alive is False:
                 self._ask_at[slug] = dt_util.utcnow() + DEAD
 
+    @property
+    def can_ask(self) -> bool:
+        """Whether there is a miio token to ask a camera with."""
+        return self._gateway is not None
+
     def state(self, slug: str) -> bool | None:
         """Whether the camera answers; None when that is not known."""
         return self._state.get(slug)
@@ -158,12 +163,14 @@ class Alive:
             self._tried[slug] = dt_util.utcnow()
             try:
                 answer = await self._hass.async_add_executor_job(
-                    self._gateway.call, "get_camera_prop", [camera.mac, 0]
+                    self._gateway.ask, "get_camera_prop", [camera.mac, 0]
                 )
             except MiioError as err:
                 await self._async_missed(slug, err)
             else:
-                self._coordinator.async_camera_answered(slug, answer)
+                self._coordinator.async_camera_answered(
+                    slug, answer.result, (answer.seconds, answer.attempt)
+                )
                 self._set(slug, True)
 
     async def _async_missed(self, slug: str, err: MiioError) -> None:
@@ -178,10 +185,13 @@ class Alive:
         self._asked_at[slug] = now
         self._misses[slug] = self._misses.get(slug, 0) + 1
         _LOGGER.debug("%s does not answer (%d): %s", slug, self._misses[slug], err)
+        # One lost question raises no alarm, but it is worth knowing later.
+        self._coordinator.journal.note_no_answer(slug, now)
         if self._misses[slug] >= MISSES:
             later = self._misses[slug] >= MISSES + DEAD_CHECKS
             self._ask_at[slug] = now + (DEAD_LATER if later else DEAD)
             self._set(slug, False)
+        self._coordinator.async_update_listeners()
 
     @callback
     def _set(self, slug: str, alive: bool) -> None:
@@ -225,4 +235,8 @@ class Alive:
             "missed": self._misses,
             "asked_since_start": self.asked,
             "hours_between_battery_readings": self._every(),
+            # For each method: calls, attempts left unanswered, calls that got
+            # no answer at all. `get_camera_prop` is the one that goes on to the
+            # camera; the others are answered by the gateway itself.
+            "gateway_calls": dict(self._gateway.calls) if self._gateway else None,
         }

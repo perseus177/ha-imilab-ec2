@@ -43,6 +43,17 @@ class MiioError(Exception):
 
 
 @dataclass(frozen=True)
+class Answer:
+    """What a call brought, and how hard it was to get."""
+
+    result: Any
+    # Which attempt was answered, counted from 1.
+    attempt: int
+    # How long that attempt took, in seconds.
+    seconds: float
+
+
+@dataclass(frozen=True)
 class CameraInfo:
     """One camera as reported by the gateway."""
 
@@ -147,6 +158,10 @@ class MiioGateway:
         # before, so a restart must not begin again at the same number.
         self._msg_id = random.randint(1, 900_000)
         self._id_lock = threading.Lock()
+        # For each method: how often it was called, how many attempts went
+        # unanswered, and how many calls got no answer at all. Tells a gateway
+        # that drops requests from a camera that is slow to answer.
+        self.calls: dict[str, list[int]] = {}
 
     # -- crypto ---------------------------------------------------------------
 
@@ -190,7 +205,18 @@ class MiioGateway:
         return did, stamp
 
     def _call(self, method: str, params: list[Any] | None = None) -> Any:
-        """Run one miio call and return the decoded `result`.
+        """Run one miio call and return the decoded `result`."""
+        return self._ask(method, params).result
+
+    def _count(self, method: str, missed: int, failed: bool) -> None:
+        with self._id_lock:
+            counts = self.calls.setdefault(method, [0, 0, 0])
+            counts[0] += 1
+            counts[1] += missed
+            counts[2] += failed
+
+    def _ask(self, method: str, params: list[Any] | None = None) -> Answer:
+        """Run one miio call; return its `result` and what it took to get it.
 
         This gateway drops requests fairly often, so a single timeout means
         nothing -- retry before believing it. It also emits duplicate handshake
@@ -201,6 +227,7 @@ class MiioGateway:
         last_error = f"{method}: no response"
 
         for attempt in range(ATTEMPTS):
+            started = time.monotonic()
             # A new id for every attempt, retries included: the gateway takes a
             # repeated id for a duplicate and never answers it.
             with self._id_lock:
@@ -233,10 +260,16 @@ class MiioGateway:
                 )
                 continue
 
+            self._count(method, attempt, False)
             if "error" in decoded:
                 raise MiioError(f"{method}: {decoded['error']}")
-            return decoded.get("result")
+            return Answer(
+                decoded.get("result"),
+                attempt + 1,
+                round(time.monotonic() - started, 2),
+            )
 
+        self._count(method, ATTEMPTS, True)
         raise MiioError(f"{last_error} from {self._host}")
 
     def _exchange(self, msg_id: int, method: str, params: list[Any] | None) -> bytes:
@@ -325,6 +358,10 @@ class MiioGateway:
     def call(self, method: str, params: list[Any]) -> Any:
         """Any other method; one it does not know costs the full wait."""
         return self._call(method, params)
+
+    def ask(self, method: str, params: list[Any]) -> Answer:
+        """As `call`, with the attempt that was answered and how long it took."""
+        return self._ask(method, params)
 
     def info(self) -> dict[str, Any]:
         """`miIO.info` -- firmware, uptime, wifi AP, IP, gateway MAC."""

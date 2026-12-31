@@ -49,7 +49,7 @@ from .const import (
     STATE_RETRY_INTERVAL,
 )
 from .go2rtc_manager import Go2rtcManager
-from .journal import Journal
+from .journal import CAMERA, Journal
 from .miio import CameraInfo, MiioError, MiioGateway, ping, unreachable
 from .people import People
 from .recordings import Recordings
@@ -403,12 +403,15 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
         self._heard(slug, dt_util.utcnow())
 
     @callback
-    def async_camera_answered(self, slug: str, answer: Any = None) -> None:
+    def async_camera_answered(
+        self, slug: str, answer: Any = None, took: tuple[float, int] | None = None
+    ) -> None:
         """The camera has just said how it is, in answer to `get_camera_prop`.
 
         The list of the gateway shows what a camera told it at some earlier time,
         the battery level up to hours ago. This comes from the camera now, and the
-        gateway takes it over into its list.
+        gateway takes it over into its list. `took` is how many seconds the camera
+        needed to answer, and at which attempt.
         """
         self._heard(slug, dt_util.utcnow())
         before = (self.data or {}).get(slug)
@@ -422,9 +425,26 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
         )
         if _as_level(raw.get("battery")) is None:
             return  # not the answer of a camera
-        self._log_changes({slug: camera}, asked=True)
+        self._log_changes({slug: camera}, asked=True, took=took)
         self.data[slug] = camera
         self.async_update_listeners()
+
+    def last_answer(self, slug: str) -> dict[str, Any]:
+        """How the camera answered when it was last asked itself.
+
+        Empty when it has not been asked, or left the last question unanswered.
+        A camera that is asleep needs a second or two, one that is sending video
+        a tenth of that. More, or an answer only at the second or third attempt,
+        says that the camera and its gateway hear each other badly.
+        """
+        item = self.journal.last_asked(slug)
+        if item is None or item[4] != CAMERA or len(item) < 7:
+            return {}
+        return {
+            "seconds": item[5],
+            "attempt": item[6],
+            "asked_at": dt_util.parse_datetime(item[0]),
+        }
 
     def last_known(self, slug: str) -> str:
         """What a camera last said, for when it has gone silent."""
@@ -616,13 +636,15 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
         cameras: dict[str, CameraInfo],
         asked: bool = False,
         shown: dict[str, int] | None = None,
+        took: tuple[float, int] | None = None,
     ) -> None:
         """Note every value that changed; warn once when a battery is low.
 
         Only two real readings are compared; a change between them can only come
         from the camera, so it is a sign of life as well. `asked` says that the
-        camera has just said so itself, `shown` what the gateway showed where that
-        is not the level kept.
+        camera has just said so itself, and `took` how long it needed for that and
+        at which attempt; `shown` is what the gateway showed where that is not the
+        level kept.
         """
         now = dt_util.utcnow()
         for slug, camera in cameras.items():
@@ -652,6 +674,7 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
                 camera.wifi,
                 now,
                 asked=asked,
+                took=took,
             )
             if camera.battery > LOW:
                 self._low_battery.discard(slug)
@@ -883,10 +906,22 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
         if isinstance(access_point, dict) and "rssi" in access_point:
             self.gateway_info["wifi_rssi"] = access_point["rssi"]
 
-        boot = dt_util.utcnow() - timedelta(seconds=uptime)
+        # The gateway counts its uptime a little too fast (seen: 0.7 %), so the
+        # start worked out from it moves back by minutes a day. The first one is
+        # the nearest, and it is kept until the gateway starts anew.
+        now = dt_util.utcnow()
+        boot = now - timedelta(seconds=uptime)
         before = self.journal.gateway_boot
-        if before is not None and boot - before > BOOT_JITTER:
-            self._note(f"{self.gateway_name} gateway: restarted at {_local(boot)}")
+        if before is not None and before > now:
+            # Noted while the clock here was wrong; it says nothing.
+            before = None
+        elif before is not None and boot - before <= BOOT_JITTER:
+            return
+        if before is not None:
+            self._note(
+                f"{self.gateway_name} gateway: restarted at "
+                f"{dt_util.as_local(boot):%Y-%m-%d %H:%M:%S}"
+            )
         self.journal.gateway_boot = boot
         self.journal.save()
 
