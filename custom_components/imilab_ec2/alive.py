@@ -163,7 +163,7 @@ class Alive:
             self._tried[slug] = dt_util.utcnow()
             try:
                 answer = await self._hass.async_add_executor_job(
-                    self._gateway.ask, "get_camera_prop", [camera.mac, 0]
+                    self._gateway.ask_camera, "get_camera_prop", [camera.mac, 0]
                 )
             except MiioError as err:
                 await self._async_missed(slug, err)

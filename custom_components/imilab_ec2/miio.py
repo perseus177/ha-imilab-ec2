@@ -31,6 +31,15 @@ TIMEOUT = 6.0
 # The gateway silently drops requests often enough that one timeout proves
 # nothing. Measured: a retry almost always succeeds.
 ATTEMPTS = 3
+# A question the gateway passes on to a camera is another matter. The gateway
+# keeps it until the camera has woken up, and when the next one of the same kind
+# arrives before that, it counts that against the camera; at the sixth time it
+# throws the camera out of its Wi-Fi, and the count starts anew only when the
+# camera connects again, not when it answers (read in the firmware of the
+# gateway, 3.5.5: PushCommandInVector, "unawake >5, disconnect"). A camera with a
+# poor signal can take longer to wake than the wait above, and may not find its
+# way back. So such a question is asked once, and the camera gets this long.
+CAMERA_TIMEOUT = 15.0
 
 # Methods the gateway does NOT implement -- it simply never answers, so a probe
 # costs a full timeout. Recorded here so nobody re-discovers them the hard way:
@@ -40,6 +49,10 @@ ATTEMPTS = 3
 
 class MiioError(Exception):
     """Raised when the gateway cannot be reached or refuses a call."""
+
+
+class MiioNotSent(MiioError):
+    """The gateway did not answer the handshake, so nothing was asked of it."""
 
 
 @dataclass(frozen=True)
@@ -215,7 +228,14 @@ class MiioGateway:
             counts[1] += missed
             counts[2] += failed
 
-    def _ask(self, method: str, params: list[Any] | None = None) -> Answer:
+    def _ask(
+        self,
+        method: str,
+        params: list[Any] | None = None,
+        *,
+        once: bool = False,
+        timeout: float = TIMEOUT,
+    ) -> Answer:
         """Run one miio call; return its `result` and what it took to get it.
 
         This gateway drops requests fairly often, so a single timeout means
@@ -223,8 +243,12 @@ class MiioGateway:
         replies, which arrive as bodyless 32-byte packets; reading one of those
         as if it were the answer yields an empty payload, so they are skipped
         rather than parsed.
+
+        With `once` the request reaches the gateway at most one time: it is
+        tried again only while the gateway has not even answered the handshake.
         """
         last_error = f"{method}: no response"
+        sent = 0
 
         for attempt in range(ATTEMPTS):
             started = time.monotonic()
@@ -233,7 +257,7 @@ class MiioGateway:
             with self._id_lock:
                 self._msg_id = msg_id = self._msg_id % 1_000_000 + 1
             try:
-                data = self._exchange(msg_id, method, params)
+                data = self._exchange(msg_id, method, params, timeout)
             except MiioError as err:
                 last_error = str(err)
                 _LOGGER.debug(
@@ -244,8 +268,13 @@ class MiioGateway:
                     ATTEMPTS,
                     err,
                 )
+                if not isinstance(err, MiioNotSent):
+                    sent += 1
+                    if once:
+                        break
                 continue
 
+            sent += 1
             try:
                 decoded = json.loads(
                     self._decrypt(data[32:]).decode("utf-8", "replace")
@@ -258,6 +287,8 @@ class MiioGateway:
                     attempt + 1,
                     len(data) - 32,
                 )
+                if once:
+                    break
                 continue
 
             self._count(method, attempt, False)
@@ -269,20 +300,30 @@ class MiioGateway:
                 round(time.monotonic() - started, 2),
             )
 
-        self._count(method, ATTEMPTS, True)
+        self._count(method, ATTEMPTS if not once else max(sent, 1), True)
         raise MiioError(f"{last_error} from {self._host}")
 
-    def _exchange(self, msg_id: int, method: str, params: list[Any] | None) -> bytes:
-        """One handshake-and-ask round trip; returns the raw reply packet."""
+    def _exchange(
+        self,
+        msg_id: int,
+        method: str,
+        params: list[Any] | None,
+        timeout: float = TIMEOUT,
+    ) -> bytes:
+        """One handshake-and-ask round trip; returns the raw reply packet.
+
+        `timeout` is how long to wait for the answer; the handshake, which the
+        gateway answers by itself, keeps the usual wait.
+        """
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         sock.settimeout(TIMEOUT)
         try:
             try:
                 did, stamp = self._handshake(sock)
-            except TimeoutError as err:
+            except (OSError, MiioError) as err:
                 # Distinct from a silent reply below: no handshake means the
                 # gateway is not reachable at this address at all.
-                raise MiioError(f"{method}: no handshake reply") from err
+                raise MiioNotSent(f"{method}: no handshake reply") from err
             _LOGGER.debug("%s: handshake from %s, did %s", method, self._host, did)
             started = time.time()
             payload = json.dumps(
@@ -290,11 +331,12 @@ class MiioGateway:
                 separators=(",", ":"),
             ).encode()
             packet = self._packet(did, stamp + int(time.time() - started), payload)
+            sock.settimeout(timeout)
             sock.sendto(packet, (self._host, MIIO_PORT))
 
             # Keep reading until a packet with an actual body shows up; a late
             # duplicate of the handshake reply carries none.
-            deadline = time.time() + TIMEOUT
+            deadline = time.time() + timeout
             while time.time() < deadline:
                 data, _ = sock.recvfrom(65536)
                 if len(data) > 32:
@@ -362,6 +404,13 @@ class MiioGateway:
     def ask(self, method: str, params: list[Any]) -> Answer:
         """As `call`, with the attempt that was answered and how long it took."""
         return self._ask(method, params)
+
+    def ask_camera(self, method: str, params: list[Any]) -> Answer:
+        """Ask what the gateway passes on to a camera: once, with a long wait.
+
+        See CAMERA_TIMEOUT for why it is not repeated like the other calls.
+        """
+        return self._ask(method, params, once=True, timeout=CAMERA_TIMEOUT)
 
     def info(self) -> dict[str, Any]:
         """`miIO.info` -- firmware, uptime, wifi AP, IP, gateway MAC."""

@@ -88,9 +88,9 @@ SENSORS: tuple[Ec2SensorDescription, ...] = (
         key="answer_time",
         translation_key="answer_time",
         # How long the camera took to answer when it was last asked for its
-        # battery. Finer than the Wi-Fi level, which has four steps: a camera
-        # that is asleep needs a second or two, more means that it and its
-        # gateway hear each other badly. Unavailable while it does not answer.
+        # battery. Finer than the Wi-Fi level: a camera that is asleep needs a
+        # second or two, more means that it and its gateway hear each other
+        # badly. Unavailable while it does not answer.
         device_class=SensorDeviceClass.DURATION,
         native_unit_of_measurement=UnitOfTime.SECONDS,
         suggested_display_precision=1,
@@ -100,12 +100,8 @@ SENSORS: tuple[Ec2SensorDescription, ...] = (
             c.last_answer(camera.slug).get("seconds") if camera else None
         ),
         attributes=lambda c, camera: (
-            {
-                key: value
-                for key, value in c.last_answer(camera.slug).items()
-                if key != "seconds"
-            }
-            if camera
+            {"asked_at": answer["asked_at"]}
+            if camera and (answer := c.last_answer(camera.slug))
             else {}
         ),
     ),
