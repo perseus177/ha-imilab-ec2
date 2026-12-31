@@ -50,7 +50,14 @@ from .const import (
 )
 from .go2rtc_manager import Go2rtcManager
 from .journal import CAMERA, Journal
-from .miio import CameraInfo, MiioError, MiioGateway, ping, unreachable
+from .miio import (
+    WIFI_STRENGTH,
+    CameraInfo,
+    MiioError,
+    MiioGateway,
+    ping,
+    unreachable,
+)
 from .people import People
 from .recordings import Recordings
 from .settings import GatewaySettings
@@ -465,7 +472,8 @@ class Ec2Coordinator(DataUpdateCoordinator[dict[str, CameraInfo]]):
             if camera.charging is not None:
                 parts.append("on its charger" if camera.charging else "not charging")
             if camera.wifi is not None:
-                parts.append(f"Wi-Fi level {camera.wifi}")
+                strength = WIFI_STRENGTH.get(camera.wifi, "unknown")
+                parts.append(f"Wi-Fi {strength} (level {camera.wifi})")
         # The event history belongs to the gateway, not to one of its cameras.
         if len(self.data or {}) == 1 and self.last_motion:
             parts.append(f"last motion {_local(self.last_motion)}")

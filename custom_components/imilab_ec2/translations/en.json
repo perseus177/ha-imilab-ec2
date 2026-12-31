@@ -156,7 +156,12 @@
     },
     "sensor": {
       "wifi": {
-        "name": "WiFi signal"
+        "name": "WiFi signal",
+        "state": {
+          "strong": "Strong",
+          "medium": "Medium",
+          "weak": "Weak"
+        }
       },
       "answer_time": {
         "name": "Answer time"

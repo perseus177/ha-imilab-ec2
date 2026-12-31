@@ -124,6 +124,14 @@ class CameraInfo:
         )
 
 
+# What the gateway makes of the signal strength the camera measures and reports
+# to it, read in the gateway's firmware (3.5.5, utils::GetWifiStrength): 1 from
+# -50 dBm up, 2 down to -70 dBm, 3 below that. The lower the number, the better;
+# 0 it never gives. The Mi Home app has pictures for 0 to 2 only, so it shows
+# nothing at all where the signal is weak.
+WIFI_STRENGTH = {1: "strong", 2: "medium", 3: "weak"}
+
+
 def _as_int(value: Any) -> int | None:
     try:
         return int(value)

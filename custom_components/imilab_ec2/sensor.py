@@ -35,7 +35,7 @@ from .camera import camera_device_info
 from .const import CONF_GATEWAY_DID, DOMAIN, GATEWAY_MODEL
 from .coordinator import GATEWAY, GATEWAY_STATES, Ec2Coordinator, Ec2RuntimeData
 from .go2rtc_manager import SIGNAL_P2P
-from .miio import CameraInfo
+from .miio import WIFI_STRENGTH, CameraInfo
 from .settings import SD_STATES
 from .stream_health import STATES
 
@@ -78,11 +78,13 @@ SENSORS: tuple[Ec2SensorDescription, ...] = (
     Ec2SensorDescription(
         key="wifi",
         translation_key="wifi",
-        # A level the gateway reports, not dBm; its scale is not documented,
-        # so it is shown as reported.
-        state_class=SensorStateClass.MEASUREMENT,
+        # The signal of the gateway as the camera hears it, in the three steps
+        # the gateway makes of it; `level` is the number it reports.
+        device_class=SensorDeviceClass.ENUM,
+        options=list(WIFI_STRENGTH.values()),
         entity_category=EntityCategory.DIAGNOSTIC,
-        value=lambda _c, camera: camera.wifi if camera else None,
+        value=lambda _c, camera: WIFI_STRENGTH.get(camera.wifi) if camera else None,
+        attributes=lambda _c, camera: {"level": camera.wifi} if camera else {},
     ),
     Ec2SensorDescription(
         key="answer_time",
@@ -481,7 +483,7 @@ class Ec2Sensor(CoordinatorEntity[Ec2Coordinator], SensorEntity):
         return super().available and self.native_value is not None
 
     @property
-    def native_value(self) -> int | float | datetime | None:
+    def native_value(self) -> int | float | str | datetime | None:
         return self.entity_description.value(self.coordinator, self._camera)
 
     @property
